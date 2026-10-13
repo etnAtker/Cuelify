@@ -26,7 +26,7 @@ public sealed class ConfigurationStore(string? root = null)
         var json = await File.ReadAllTextAsync(path, token);
         using var document = JsonDocument.Parse(json);
         var version = document.RootElement.TryGetProperty(nameof(AppSettings.SchemaVersion), out var value) ? value.GetInt32() : 0;
-        if (version is 3 or 4)
+        if (version is 3 or 4 or 5)
         {
             File.Copy(path, Path.Combine(Root, $"settings.schema{version}-{Guid.NewGuid():N}.backup"));
             var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(document.RootElement).GetRawText())!;
@@ -38,7 +38,8 @@ public sealed class ConfigurationStore(string? root = null)
             if (upgraded.DefaultPipelineId == PipelineSettingsMigration.LegacyJointId) upgraded.DefaultPipelineId = SubtitlePipelinePresets.TwoStage.Id;
             PopulateModels(upgraded);
             await SaveAsync(upgraded, [], token);
-            LastLoadNotice = "设置已升级，原联合管线已改为分句后翻译。";
+            LastLoadNotice = version == 5 ? "设置已升级，优化重试请求默认开启；已有步骤版本继续沿用原设置。" :
+                "设置已升级，原联合管线已改为分句后翻译。";
             return upgraded;
         }
         if (version < AppSettings.CurrentSchemaVersion)
@@ -163,8 +164,14 @@ public sealed class ConfigurationStore(string? root = null)
         node[nameof(AppSettings.SchemaVersion)] = AppSettings.CurrentSchemaVersion;
         return node.Deserialize<AppSettings>()!;
     }
-    public static AppSettings? ReadSnapshot(JsonElement? json) => json is { } value
-        ? PipelineSettingsMigration.Upgrade(value).Deserialize<AppSettings>() : null;
+    public static AppSettings? ReadSnapshot(JsonElement? json)
+    {
+        if (json is not { } value) return null;
+        var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(value).GetRawText())!.AsObject();
+        // 缺字段的历史快照保持原有重试，不能套用新建配置的默认值。
+        node[nameof(AppSettings.OptimizeRetryRequests)] ??= false;
+        return node.Deserialize<AppSettings>();
+    }
     public static void Validate(AppSettings settings, bool validateAllProfiles = true, Cuelify.Core.Projects.TaskStage? step = null)
     {
         if (settings.SchemaVersion != AppSettings.CurrentSchemaVersion || settings.PipelineLibrary is null || settings.Models is null || settings.PipelineModelDefaults is null || settings.ModelFiles is null)

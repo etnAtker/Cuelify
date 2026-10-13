@@ -17,7 +17,8 @@ public sealed class TranslationServiceException(HttpStatusCode status, TimeSpan?
 
 public sealed class ChatCompletionsTransport(HttpClient http, Func<string?> apiKeyProvider)
 {
-    public async Task<TranslationResponse> SendAsync(Uri endpoint, JsonObject body, TimeSpan requestTimeout, CancellationToken cancellationToken)
+    public async Task<TranslationResponse> SendAsync(Uri endpoint, JsonObject body, TimeSpan requestTimeout, CancellationToken cancellationToken,
+        IGenerationRequestAudit? audit = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var key = apiKeyProvider();
@@ -25,6 +26,7 @@ public sealed class ChatCompletionsTransport(HttpClient http, Func<string?> apiK
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        if (audit is not null) await audit.RequestAsync(endpoint.AbsoluteUri, await request.Content.ReadAsStringAsync(cancellationToken));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(requestTimeout);
         try
@@ -38,12 +40,18 @@ public sealed class ChatCompletionsTransport(HttpClient http, Func<string?> apiK
                 throw new TranslationServiceException(response.StatusCode, retryAfter);
             }
             var json = await response.Content.ReadAsStringAsync(timeout.Token);
-            if (json.Contains(key, StringComparison.Ordinal)) throw new InvalidDataException("服务响应包含认证信息，拒绝输出或缓存。");
+            if (GenerationCredentialSafety.Contains(json, key))
+                throw new InvalidDataException("服务响应包含认证信息，拒绝输出或缓存。");
+            if (audit is not null) await audit.ResponseAsync(json);
             try
             {
                 using var document = JsonDocument.Parse(json);
                 var choices = document.RootElement.GetProperty("choices");
-                if (choices.GetArrayLength() != 1 || choices[0].GetProperty("finish_reason").GetString() != "stop")
+                var finish = choices.GetArrayLength() == 1 ? choices[0].GetProperty("finish_reason").GetString() : "";
+                int? generated = document.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object &&
+                    usage.TryGetProperty("completion_tokens", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var tokens) ? tokens : null;
+                if (audit is not null) await audit.ResponseAsync(json, finish ?? "", generated);
+                if (choices.GetArrayLength() != 1 || finish != "stop")
                     throw new InvalidDataException("翻译响应未正常结束，不能缓存截断或被过滤的译文。");
                 var content = choices[0].GetProperty("message").GetProperty("content").GetString();
                 if (string.IsNullOrWhiteSpace(content)) throw new InvalidDataException("服务未返回译文，请检查模型设置后重试。");
@@ -71,7 +79,7 @@ public sealed class OpenAiCompatibleTranslationEngine : ITranslationEngine
         _transport = new(http, apiKeyProvider);
     }
     public Task<TranslationResponse> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken) =>
-        _transport.SendAsync(_options.Endpoint(), CloudRequestBuilder.Build(_options, request), _options.Timeout, cancellationToken);
+        _transport.SendAsync(_options.Endpoint(), CloudRequestBuilder.Build(_options, request), _options.Timeout, cancellationToken, request.Audit);
     public string Preview(TranslationRequest request) => CloudRequestBuilder.Build(_options, request).ToJsonString();
 }
 
@@ -89,7 +97,7 @@ public sealed class DeepSeekOfficialProvider : ITranslationEngine
         _transport = new(http, apiKeyProvider);
     }
     public Task<TranslationResponse> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken) =>
-        _transport.SendAsync(_options.Endpoint(), CloudRequestBuilder.Build(_options, request, _thinking), _options.Timeout, cancellationToken);
+        _transport.SendAsync(_options.Endpoint(), CloudRequestBuilder.Build(_options, request, _thinking), _options.Timeout, cancellationToken, request.Audit);
     public string Preview(TranslationRequest request) => CloudRequestBuilder.Build(_options, request, _thinking).ToJsonString();
     public Task<TranslationResponse> TestConnectionAsync(CancellationToken cancellationToken) =>
         _transport.SendAsync(_options.Endpoint(), CloudRequestBuilder.Build(_options with { MaximumTokens = 128 }, [new("user", "请只回复 OK。")], _thinking), _options.Timeout, cancellationToken);

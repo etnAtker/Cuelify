@@ -60,7 +60,7 @@ public static class PipelineSettingsMigration
             defaults[SubtitlePipelinePresets.TwoStage.Id] ??= oldDefaults.DeepClone();
             defaults.Remove(LegacyJointId);
         }
-        node["SchemaVersion"] = 5;
+        node["SchemaVersion"] = 6;
         return JsonSerializer.SerializeToElement(node);
     }
 }

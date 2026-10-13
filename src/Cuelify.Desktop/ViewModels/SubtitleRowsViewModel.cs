@@ -25,6 +25,7 @@ internal sealed class SubtitleRowsViewModel
             { ProcessingState.Running => CueTranslationState.Translating, ProcessingState.Cancelled => CueTranslationState.Cancelled,
                 ProcessingState.Failed => CueTranslationState.Failed, _ => CueTranslationState.Waiting },
             WordRange = ranges?.Count > index ? $"识别词 {ranges[index].First + 1}–{ranges[index].Last + 1}" : "",
+            SourceRange = ranges?.Count > index ? ranges[index] : null,
             FailureReason = stage.UnitErrors.GetValueOrDefault(cue.Id, "")
         }).ToArray();
 

@@ -3,7 +3,8 @@ using Cuelify.Core.Translation;
 
 namespace Cuelify.Infrastructure.Translation;
 
-public sealed partial class SubtitlePipelineOrchestrator(ITranslationEngine engine, string cacheRoot, string? fallbackCacheRoot = null)
+public sealed partial class SubtitlePipelineOrchestrator(ITranslationEngine engine, string cacheRoot, string? fallbackCacheRoot = null,
+    GenerationAuditTrail? audit = null)
 {
     public Task<SubtitlePipelineResult> GenerateAsync(IReadOnlyList<WordToken> words, TimeSpan duration,
         SubtitlePipelineProfile profile, TranslationSettings settings, IProgress<TranslationProgress>? progress = null,
@@ -18,5 +19,5 @@ public sealed partial class SubtitlePipelineOrchestrator(ITranslationEngine engi
         progress?.Report(new("CuesReady", []) { Cues = result.Cues, WorkProgress = new(words.Count, words.Count) { Unit = "词" } });
         return Task.FromResult(result);
     }
-    private sealed record CachedStage(string Content);
+    private sealed record CachedStage(string Content, string AuditId = "", string AuditDirectory = "");
 }

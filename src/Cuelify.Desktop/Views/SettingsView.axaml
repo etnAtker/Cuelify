@@ -121,9 +121,6 @@
               <StackPanel Spacing="8">
                 <TextBlock Text="译文风格" />
                 <TextBox Text="{Binding Settings.TargetStyle}" AutomationProperties.Name="译文风格" />
-                <TextBlock Text="最多请求次数（含首次请求）" />
-                <NumericUpDown Value="{Binding Settings.MaximumAttempts}" Minimum="1" Maximum="5" AutomationProperties.Name="最多请求次数（含首次请求）" />
-                <TextBlock Classes="muted" Text="失败后的重试计入次数；批量译文不完整时可能拆分补翻。" TextWrapping="Wrap" />
                 <StackPanel IsVisible="{Binding IsLocal}" Spacing="8">
                   <TextBlock Text="模型上下文容量（token）" />
                   <NumericUpDown x:Name="LocalContextSize" Value="{Binding Settings.ContextSize}" Minimum="512" Maximum="32768" Increment="512" AutomationProperties.Name="模型上下文容量（token）" />
@@ -255,8 +252,9 @@
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                   <StackPanel Spacing="10">
                     <TextBlock Text="新媒体默认管线" /><ComboBox ItemsSource="{Binding PipelineItems}" SelectedItem="{Binding DefaultPipeline}" HorizontalAlignment="Stretch" AutomationProperties.Name="新媒体默认管线" />
-                    <TextBlock Text="分句默认模型" IsVisible="{Binding PipelineSegmentationNeedsModel}" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultSegmentationModel}" IsVisible="{Binding PipelineSegmentationNeedsModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="分句默认模型" />
-                    <TextBlock Text="结果默认模型" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultResultModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="结果默认模型" />
+                    <TextBlock Text="默认分句模型" IsVisible="{Binding PipelineSegmentationNeedsModel}" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultSegmentationModel}" IsVisible="{Binding PipelineSegmentationNeedsModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认分句模型" />
+                    <TextBlock Text="默认翻译模型" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultTranslationModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认翻译模型" />
+                    <TextBlock Classes="muted" Text="分别用于此管线的分句和翻译；媒体步骤可以单独指定模型。内置管线也可以保存默认模型。" TextWrapping="Wrap" />
                     <TextBlock Text="管线名称" />
                     <TextBox x:Name="PromptNameEditor" Text="{Binding ProfileName}" IsReadOnly="{Binding !CanEditPrompt}" AutomationProperties.Name="管线名称" />
                     <TextBlock Classes="error" Text="{Binding PromptNameError}" TextWrapping="Wrap" />
@@ -338,12 +336,18 @@
             <TextBlock Text="主题" />
             <ComboBox AutomationProperties.Name="外观主题" ItemsSource="{Binding ThemeNames}" SelectedItem="{Binding Settings.Theme}" HorizontalAlignment="Stretch" />
             <CheckBox Content="减少动画" IsChecked="{Binding Settings.ReduceMotion}" />
+            <TextBlock Classes="section" Text="处理与重试" />
+            <CheckBox Content="优化重试请求" IsChecked="{Binding Settings.OptimizeRetryRequests}" AutomationProperties.Name="优化重试请求" />
+            <TextBlock Classes="muted" Text="分句结果不合要求时，先修复问题片段，必要时重新处理整块。最多请求次数为 3 或以上时使用局部修复；关闭后使用整块重试。" TextWrapping="Wrap" />
+            <TextBlock Text="最多请求次数（含首次请求）" />
+            <NumericUpDown Value="{Binding Settings.MaximumAttempts}" Minimum="1" Maximum="5" AutomationProperties.Name="最多请求次数（含首次请求）" />
+            <TextBlock Classes="muted" Text="识别、分句与翻译共用此次数设置。分句局部修复计入次数；批量译文不完整时可能拆分补翻。已有版本继续与失败重试沿用原设置。" TextWrapping="Wrap" />
             <TextBlock Classes="section" Text="新任务的默认选项" />
             <TextBlock Text="源语言" />
             <ComboBox SelectedItem="{Binding DefaultSourceLanguage}" ItemsSource="{Binding SourceLanguageNames}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认源语言" />
             <TextBlock Text="目标语言" />
             <TextBox Text="{Binding Settings.TargetLanguage}" AutomationProperties.Name="默认目标语言" />
-            <TextBlock Classes="muted" Text="新任务会使用这些语言，也可在第二步直接调整。翻译引擎默认使用翻译服务页保存的选择。" />
+            <TextBlock Classes="muted" Text="新媒体使用这些语言，也可在媒体处理设置中调整。分句和翻译的默认模型分别在字幕管线页配置。" TextWrapping="Wrap" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>

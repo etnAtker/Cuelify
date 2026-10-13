@@ -95,7 +95,9 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
             return result;
         }
         var engine = await EngineAsync(settings, key, token);
-        var generated = await new SubtitlePipelineOrchestrator(engine, directory, reuseShared ? Path.Combine(_root, "Pipelines") : null)
+        var audit = new GenerationAuditTrail(directory, settings.ModelName(), [key],
+            notice => progress.Report(new("AuditWarning", []) { AuditWarning = notice }));
+        var generated = await new SubtitlePipelineOrchestrator(engine, directory, reuseShared ? Path.Combine(_root, "Pipelines") : null, audit)
             .GenerateAsync(source.Words, source.Duration, settings.GetPipeline(), settings.SegmentationSettings(), progress, token, retryBlocks);
         generated.ValidateSource(source.Words.Count); return generated;
     }, token);
@@ -123,7 +125,9 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
         IProgress<TranslationProgress> progress, CancellationToken token) => Task.Run(async () =>
     {
         var engine = await EngineAsync(settings, key, token);
-        var result = await new TranslationOrchestrator(engine, directory, fallback)
+        var audit = new GenerationAuditTrail(directory, settings.ModelName(), [key],
+            notice => progress.Report(new("AuditWarning", []) { AuditWarning = notice }));
+        var result = await new TranslationOrchestrator(engine, directory, fallback, audit)
             .TranslateAsync(cues, settings.GetProfile(), settings.TranslationSettings(), selectedIds, progress, token, previousCues);
         return result with { Cues = result.Cues.Select(c => c.TranslatedText is null ? c : c with
             { TranslatedText = PipelineDisplay.Wrap(c.TranslatedText, settings.GetPipeline().LineCharacters) }).ToArray() };

@@ -31,6 +31,7 @@ public partial class CueRow(SubtitleCue cue, int number) : ObservableObject
     public string Time => $"{Cue.Start:hh\\:mm\\:ss\\.fff} → {Cue.End:hh\\:mm\\:ss\\.fff}";
     public string Source => Cue.SourceText;
     public string WordRange { get; init; } = "";
+    public SourceWordRange? SourceRange { get; init; }
     [ObservableProperty] private string failureReason = "";
     public string Translation => Cue.TranslatedText ?? State switch
     { CueTranslationState.Translating => "翻译中…", CueTranslationState.Failed => "翻译失败", CueTranslationState.Cancelled => "已取消", _ => "等待翻译" };

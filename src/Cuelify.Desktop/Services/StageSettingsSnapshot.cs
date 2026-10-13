@@ -20,6 +20,7 @@ public static class StageSettingsSnapshot
         };
         var node = new JsonObject { ["SchemaVersion"] = AppSettings.CurrentSchemaVersion };
         foreach (var name in names) node[name] = all[name]?.DeepClone();
+        if (kind == TaskStage.Subtitles) node[nameof(AppSettings.OptimizeRetryRequests)] = settings.OptimizeRetryRequests;
         if (kind is TaskStage.Subtitles or TaskStage.Translation)
         {
             var pipeline = settings.GetPipeline();

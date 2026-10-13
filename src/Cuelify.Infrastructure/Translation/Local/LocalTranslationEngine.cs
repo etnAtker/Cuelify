@@ -75,6 +75,8 @@ public sealed class LocalTranslationEngine : ITranslationEngine, IAsyncDisposabl
             try
             {
                 var prepared = await _session.PrepareAsync(request, timeout.Token);
+                if (request.Audit is not null) await request.Audit.RequestAsync("llama.cpp 提示词准备", "",
+                    System.Text.Json.JsonSerializer.Serialize(prepared));
                 var progress = _progress is null ? null : new Progress<int>(count => _progress.Report(new(request.Cues.Select(cue => cue.Id).ToArray(), count)));
                 var completion = await _session.CompleteAsync(prepared.Prompt, request, progress, timeout.Token);
                 _inferences.Enqueue(new(request.Cues.Select(cue => cue.Id).ToArray(), completion.GeneratedTokens, completion.StopType));

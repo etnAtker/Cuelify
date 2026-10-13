@@ -35,6 +35,7 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty] private int timeoutSeconds = 120;
     [ObservableProperty] private int translationConcurrency = 4;
     [ObservableProperty] private int maximumAttempts = 3;
+    [ObservableProperty] private bool optimizeRetryRequests = true;
     [ObservableProperty] private string modelPath = "";
     [ObservableProperty] private string localModelId = "";
     [ObservableProperty] private string modelSha256 = "";
@@ -58,7 +59,7 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty] private long maximumUploadBytes = 2_900_000_000;
     [ObservableProperty] private string theme = "系统";
     [ObservableProperty] private bool reduceMotion = true;
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public Dictionary<string, SubtitlePipelineProfile> PipelineLibrary { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, System.Text.Json.JsonElement> ArchivedPipelines { get; set; } = [];
@@ -115,7 +116,8 @@ public partial class AppSettings : ObservableObject
     public TranslationSettings SegmentationSettings() => new()
     {
         SourceLanguage = SourceLanguage, TargetLanguage = TargetLanguage, TargetStyle = TargetStyle,
-        Concurrency = Provider == TranslationProvider.Local ? LocalConcurrency : TranslationConcurrency, MaximumAttempts = MaximumAttempts
+        Concurrency = Provider == TranslationProvider.Local ? LocalConcurrency : TranslationConcurrency, MaximumAttempts = MaximumAttempts,
+        OptimizeRetryRequests = OptimizeRetryRequests
     };
     public TranslationSettings TranslationSettings() => new()
     {

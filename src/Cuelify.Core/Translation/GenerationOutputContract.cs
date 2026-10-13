@@ -26,6 +26,15 @@ public sealed record GenerationOutputContract
 
     public IReadOnlyList<SourceWordRange> ParseRanges(string response)
     {
+        var inspected = InspectRanges(response);
+        if (inspected.Error is { } error) throw new InvalidDataException(error);
+        if (inspected.Issues.Count > 0) throw new InvalidDataException(inspected.Issues[0].Message);
+        return inspected.Ranges;
+    }
+
+    // 先完整映射原文，再检查时长；不能从错误字符串猜测可替换范围。
+    public SegmentationInspection InspectRanges(string response)
+    {
         if (Kind != GenerationOutputKind.Segmentation) throw new InvalidOperationException("输出契约不是分句。");
         try
         {
@@ -36,18 +45,24 @@ public sealed record GenerationOutputContract
                 throw new InvalidDataException($"分句应只返回 {property} 数组。");
             var next = FirstWord;
             var ranges = new List<SourceWordRange>();
+            var issues = new List<SegmentationIssue>();
             foreach (var row in rows.EnumerateArray())
             {
                 var end = FindTextEnd(row.GetString(), next);
                 if (!AllowedEnds.TryGetValue(next, out var allowed) || !allowed.Contains(end))
-                    throw new InvalidDataException($"原文片段「{row.GetString()}」超出最长字幕时间，请拆开这条原文；时间跨度包括停顿。");
+                {
+                    var maximum = allowed?.Where(last => last < end).DefaultIfEmpty(next - 1).Max() ?? next - 1;
+                    issues.Add(new(ranges.Count, new(next, end), row.GetString()!, maximum >= next ? SourceText(next, maximum) : "",
+                        maximum >= next ? SourceText(maximum + 1, end) : row.GetString()!));
+                }
                 ranges.Add(new(next, end)); next = end + 1;
             }
             if (next != LastWord + 1) throw new InvalidDataException($"分句未覆盖全部词，最终末词应为 {LastWord}。请完整输出。");
-            return ranges;
+            return new(ranges, issues, null);
         }
+        catch (InvalidDataException e) { return new([], [], e.Message); }
         catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or OverflowException)
-        { throw new InvalidDataException("分句输出结构无效，请返回完整 JSON。"); }
+        { return new([], [], "分句输出结构无效，请返回完整 JSON。"); }
     }
 
     public string SourceText(int first, int last) => SourceWords is { } words && first >= FirstWord && last <= LastWord && last >= first
@@ -79,4 +94,13 @@ public sealed record GenerationOutputContract
             .ToDictionary(pair => pair.Key, pair => pair.Value);
         return new(valid, CueIds.Where(id => !valid.ContainsKey(id)).ToArray());
     }
+}
+
+public sealed record SegmentationIssue(int Index, SourceWordRange Range, string Text, string MaximumPrefix, string RequiredTail)
+{
+    public string Message => $"原文片段「{Text}」超出最长字幕时间，请拆开这条原文；时间跨度包括停顿。";
+}
+public sealed record SegmentationInspection(IReadOnlyList<SourceWordRange> Ranges, IReadOnlyList<SegmentationIssue> Issues, string? Error)
+{
+    public bool IsValid => Error is null && Issues.Count == 0;
 }

@@ -71,6 +71,8 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 ```
 
 - 兼容 API 与 DeepSeek 官方适配器复用 `ChatCompletionsTransport`，但请求能力映射分别处理。普通请求为非流式，只接收最终 `content`；思考文本不进入字幕。
+- `GenerationOutputContract.InspectRanges` 先完整映射原文，再列出时长问题；映射/结构错误不猜测局部范围。`SegmentationRetryRequests` 共用正式构造器和当前版本参数，在预算内选择局部修复或整块回退。候选作为纠错 user 消息传递，保持本地/兼容适配器的 system/user 契约。局部验收后才能替换候选，整块再验收；不存在按提供商启用的策略分支。
+- `GenerationAuditTrail` 每次执行持有独立 RunId，每请求经 `IGenerationRequestAudit` 关联到适配器；不修改复用引擎的全局状态。传输层保存最终 HTTP 正文和正常响应，本地保存实际 completion 参数、GBNF、读取到的原始 SSE、停止证据及服务端模板/预算准备结果；编排器补充验收和合并候选。正文分文件保存、元数据原子更新，列表只读元数据，详情按需读取。写入失败通过 TranslationProgress.AuditWarning 存入步骤记录，不触发推理重试。
 - `PromptBuilder` 使用有限变量白名单，一次替换并正确处理 JSON；不执行模板表达式，也不再解释原文中的大括号。预设和输出格式位于 Core 的生产类型，不另写一套 UI 专用规则。
 - 批量模板的批次受模板中条数与字符预算限制，单条模板固定请求一条。固定波次并发，前文取该波次开始时的稳定快照，避免完成顺序改变上下文和缓存身份。
 - `PromptProfile.BatchTranslation` 是单条/批量模式的唯一来源，输出协议由其推导；`ITranslationEngine` 不再声明输出格式。兼容 API、DeepSeek 与 `LocalTranslationEngine` 都可返回纯文本或 JSON，由编排器按模板交给统一校验器。本地并发默认 2、线上默认 4，范围均为 1～8，请求粒度与模板一致。本地复用 llama-server，经流式 completion 检查 EOS、输出长度、取消和超时。
@@ -136,7 +138,7 @@ ModelProfile 只捕获服务、推理与资产参数，排除管线、媒体选�
 | `Projects/<project-id>/Media/<media-id>/task.json` | schema 3 输入路径、媒体选项、步骤模型覆盖及当前 StageRecord 指针 |
 | `Projects/<project-id>/Media/<media-id>/Results/<stage>/<version-id>/` | result.json、stage.json 依赖描述及本步骤的 WAV/请求缓存 |
 | `workspace.json` | 最近打开的项目和媒体 ID，无业务状态 |
-| `settings.json` | schema 5 非敏感设置、模型档案、自定义管线、步骤默认模型及旧联合提示词档案 |
+| `settings.json` | schema 6 非敏感设置、模型档案、自定义管线、步骤默认模型、优化重试请求及旧联合提示词档案 |
 | `credentials.json` / `credentials.lock` | 主密码加密凭证；后者为修改时的排他文件句柄，不包含秘密 |
 | `Jobs/<job-id>/` | 输入/音频/VAD/分片/识别记录及状态 |
 | Pipelines/<identity>/ | 模型分句逐块接受响应及最终 cue/词范围，取消保留成功块 |
@@ -149,11 +151,15 @@ ModelProfile 只捕获服务、推理与资产参数，排除管线、媒体选�
 
 ASR、分句与翻译分别缓存。分句身份含引擎、原始词、时长、分句参数及提示词使用的语言；块身份含实际消息、采样和输出契约。翻译身份含最终 cue、本步模板/采样/批次/上下文与语言风格，请求身份含实际消息、输入和契约。ModelProfile.ExecutionParameters 只取当前提供商的参数。API Key 不进入身份，读取时重新校验，成功结果原子保存，锁文件防止并写；旧身份缓存保留，不假设旧协议可直接套用新请求。
 
+版本目录增加 `Audit/<run-id>/<request-id>/`：record.json 为元数据，logical-request.json、request.txt、response.txt、content.txt、candidate.json、preparation.txt 为分开的原始与派生内容。业务版本由目录归属确定。缓存额外携带可选审计引用；旧缓存无引用仍可验收复用，不能据当前配置重建原请求。局部成功缓存带策略版本和实际消息/契约，继续时独立验证；审计 ID 与写入时间不进入缓存身份。凭证检查包括 JSON Unicode 编码回显，服务错误正文及认证头不保存。记录与历史不自动清理。
+
+常规设置的 OptimizeRetryRequests 默认为 true；MediaSettings 为新执行合入已保存策略，StageSettingsSnapshot 仅在分句步骤捕获该字段。历史快照缺字段显式补 false，继续不改策略。配置 schema 5 先备份并保留管线、模型默认映射及资产迁为 6；schema 3/4 沿用旧定义迁移，task schema 3 不变。
+
 原子写保护完整性，作业文件句柄提供互斥；锁文件仍在不表示作业仍被占用。缓存包含音频、原文、译文，不能当作可公开测试 fixture。迁移缓存格式要考虑身份变化、旧数据校验和重新计费影响。
 
 `ModelDownloadService` 动态发现各模型来源仓库的唯一指定量化 GGUF（排除视觉投影文件）；续传仅复用同资产片段，校验 Range、大小、GGUF 文件头与可用 SHA 后原子替换，失败保留旧文件。手动文件不联网核对官方身份，也不计算内容哈希，延续 D018。
 
-ConfigurationStore 使用 Root 生成默认路径，将 schema 3/4 备份后迁移为 5；旧联合内置 ID 映射到模型分句，旧自定义联合提示词存入 ArchivedPipelines，活跃分句提示词改用安全独立模板。更早配置备份后重建。ProjectStore 先将 task schema 1 的明确路径迁为版本引用，再备份升级到 3。旧联合结果仅在连续词覆盖、原文和词时间均可核实时导入新分句/结果版本（ImportedFromVersionId），保留旧 cue 和时码及原文件；无法导入的结果原文件保留，不提供专用浏览入口，也不进入当前候选。迁移可重复执行，未来格式或损坏 JSON 不覆盖，凭证、资产和缓存保留。
+ConfigurationStore 使用 Root 生成默认路径，将 schema 3/4/5 备份后迁移为 6；旧联合内置 ID 映射到模型分句，旧自定义联合提示词存入 ArchivedPipelines，活跃分句提示词改用安全独立模板。更早配置备份后重建。ProjectStore 先将 task schema 1 的明确路径迁为版本引用，再备份升级到 3。旧联合结果仅在连续词覆盖、原文和词时间均可核实时导入新分句/结果版本（ImportedFromVersionId），保留旧 cue 和时码及原文件；无法导入的结果原文件保留，不提供专用浏览入口，也不进入当前候选。迁移可重复执行，未来格式或损坏 JSON 不覆盖，凭证、资产和缓存保留。
 
 下载仍只修改设置草稿，保存后用于新任务；下载前释放闲置服务，处理中禁止下载或改模型，关闭等待推理再释放。GGUF 与运行包共用 `ResumableDownload`，保持动态修订、Range、取消和安全解压；独立运行包版本不原地覆盖。
 

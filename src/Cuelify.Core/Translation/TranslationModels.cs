@@ -30,6 +30,7 @@ public sealed record TranslationSettings
     public int FollowingContextCues { get; init; } = 2;
     public int MaximumContextCharacters { get; init; } = 3000;
     public int MaximumAttempts { get; init; } = 3;
+    public bool OptimizeRetryRequests { get; init; } = true;
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan MaximumRetryDelay { get; init; } = TimeSpan.FromSeconds(60);
 
@@ -51,8 +52,12 @@ public sealed record TranslationRequest(IReadOnlyList<SubtitleCue> Cues, IReadOn
     public TranslationPromptContext? PromptContext { get; init; }
     public InferenceParameters Parameters { get; init; } = new();
     public GenerationOutputContract? OutputContract { get; init; }
+    [JsonIgnore] public IGenerationRequestAudit? Audit { get; init; }
 }
-public sealed record TranslationResponse(string Content);
+public sealed record TranslationResponse(string Content)
+{
+    [JsonIgnore] public IGenerationRequestAudit? Audit { get; init; }
+}
 public interface ITranslationEngine
 {
     // 仅包含非敏感配置的稳定签名；不得包含 Key。

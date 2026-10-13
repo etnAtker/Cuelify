@@ -63,6 +63,9 @@ public sealed partial class SubtitlePipelineOrchestrator
                 catch (InvalidDataException) { /* 原文和时长同样验收，损坏缓存不当作成功。 */ }
                 if (parsed is not null)
                 {
+                    if (audit is not null) await audit.CacheAsync(engine, request, unit,
+                        File.Exists(path) ? path : Path.Combine(fallbackCacheRoot!, identity, unit), cached.Content,
+                        originalAuditId: cached.AuditId, originalDirectory: cached.AuditDirectory);
                     await AtomicFile.WriteJsonAsync(path, cached, CancellationToken.None);
                     if (File.Exists(path + ".failed")) File.Delete(path + ".failed");
                     hits++; Report(unit, ProcessingState.Completed); return (block, parsed);
@@ -74,15 +77,66 @@ public sealed partial class SubtitlePipelineOrchestrator
             Report(unit, ProcessingState.Running, running: 1);
             try
             {
+                var original = request;
+                string? candidate = null;
+                string error = "";
+                string parentId = "";
                 for (var attempt = 1; ; attempt++)
                 {
                     token.ThrowIfCancellationRequested();
+                    SegmentationIssue? repair = null;
+                    var kind = attempt == 1 ? "整块生成" : "整块重试";
+                    if (attempt > 1 && settings.OptimizeRetryRequests && candidate is not null)
+                    {
+                        var inspection = original.OutputContract!.InspectRanges(candidate);
+                        if (attempt < settings.MaximumAttempts && inspection.Error is null && inspection.Issues.Count > 0)
+                        {
+                            repair = inspection.Issues[0]; kind = "局部修复";
+                            request = SegmentationRetryRequests.Local(words, repair, profile, settings);
+                        }
+                        else
+                        {
+                            kind = "整块回退";
+                            request = SegmentationRetryRequests.Whole(original, candidate, error);
+                        }
+                    }
+                    TranslationResponse? response = null;
+                    // 缓存读取故障不是模型校验失败，不应消耗生成重试或触发整块付费回退。
+                    var repairPath = repair is null ? null : Path.Combine(directory, "repair-" + AtomicFile.Hash(new
+                        { request.Messages, request.Parameters, request.OutputContract, Strategy = "optimized-retry-v1" }) + ".json");
+                    if (repairPath is not null)
+                    {
+                        var localCache = await AtomicFile.ReadJsonAsync<CachedStage>(repairPath, token);
+                        if (localCache is not null && request.OutputContract!.InspectRanges(localCache.Content).IsValid)
+                        {
+                            hits++;
+                            var cachedAudit = audit is null ? null : await audit.CacheAsync(engine, request, unit, repairPath, localCache.Content,
+                                originalAuditId: localCache.AuditId, originalDirectory: localCache.AuditDirectory);
+                            response = new(localCache.Content) { Audit = cachedAudit };
+                        }
+                    }
                     try
                     {
-                        calls++;
-                        var response = await engine.TranslateAsync(request, token);
-                        var parsed = request.OutputContract!.ParseRanges(response.Content);
-                        await AtomicFile.WriteJsonAsync(path, new CachedStage(response.Content), CancellationToken.None);
+                        if (response is null)
+                        {
+                            calls++;
+                            response = audit is null ? await engine.TranslateAsync(request, token) :
+                                await audit.SendAsync(engine, request, unit, kind, attempt, token, parentId);
+                        }
+                        parentId = response.Audit?.Id ?? parentId;
+                        if (repair is not null)
+                        {
+                            request.OutputContract!.ParseRanges(response.Content);
+                            await AtomicFile.WriteJsonAsync(repairPath!, new CachedStage(response.Content, response.Audit?.Id ?? "", audit?.DirectoryPath ?? ""), CancellationToken.None);
+                            candidate = SegmentationRetryRequests.Merge(candidate!, repair.Index, response.Content);
+                            var combined = original.OutputContract!.InspectRanges(candidate);
+                            if (response.Audit is not null) await response.Audit.ValidationAsync("局部已接受",
+                                combined.IsValid ? "局部与合并后的整块均通过校验。" : "局部通过校验；整块仍需修复。", candidate);
+                        }
+                        else candidate = response.Content;
+                        var parsed = original.OutputContract!.ParseRanges(candidate);
+                        if (response.Audit is not null) await response.Audit.ValidationAsync("已接受", "完整原文、连续词范围和时长均通过校验。", candidate);
+                        await AtomicFile.WriteJsonAsync(path, new CachedStage(candidate, response.Audit?.Id ?? "", audit?.DirectoryPath ?? ""), CancellationToken.None);
                         if (File.Exists(path + ".failed")) File.Delete(path + ".failed");
                         Report(unit, ProcessingState.Completed); return (block, parsed);
                     }
@@ -96,13 +150,24 @@ public sealed partial class SubtitlePipelineOrchestrator
                     catch (Exception e) when (!token.IsCancellationRequested && attempt < settings.MaximumAttempts &&
                         (e is InvalidDataException or HttpRequestException or TimeoutException || e is TranslationServiceException { IsTransient: true }))
                     {
+                        error = e.Message;
+                        if (e is InvalidDataException && response?.Audit is { } responseAudit)
+                            await responseAudit.ValidationAsync(repair is null ? "校验失败" : "局部校验结束",
+                                repair is not null && request.OutputContract!.InspectRanges(response.Content).IsValid
+                                    ? "局部已接受，整块仍未通过校验：" + e.Message : "本次返回未被采纳：" + e.Message, candidate ?? "");
                         var delay = RetryDelay.Calculate(settings.RetryDelay, settings.MaximumRetryDelay, attempt,
                             (e as TranslationServiceException)?.RetryAfter, exponential: false);
                         if (delay is null) throw;
-                        if (e is InvalidDataException) request = request with { Messages = request.Messages.Append(new PromptMessage("user",
+                        if (e is InvalidDataException && !settings.OptimizeRetryRequests) request = request with { Messages = request.Messages.Append(new PromptMessage("user",
                             "上次结果未通过校验：" + e.Message + "\n请逐字复制本块原文，不能增删标点；时间跨度包括停顿，返回完整 texts JSON。")).ToArray() };
+                        else if (e is InvalidDataException && candidate is null) request = SegmentationRetryRequests.Whole(original, null, error);
                         Report(unit, ProcessingState.Running, "RetryWaiting", running: 1);
                         await Task.Delay(delay.Value, token);
+                    }
+                    catch (InvalidDataException e)
+                    {
+                        if (response?.Audit is { } failedAudit) await failedAudit.ValidationAsync("校验失败", e.Message, candidate ?? "");
+                        throw;
                     }
                 }
             }

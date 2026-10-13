@@ -28,6 +28,7 @@ public sealed class ProjectTaskService(IDesktopJobService jobs, ProjectStore sto
                 settings.ChunkMaximumSeconds, settings.ChunkSearchSeconds, settings.OverlapMs, settings.MaximumUploadBytes, settings.AlwaysChunk }),
             TaskStage.Asr => AtomicFile.Hash(new { settings.AsrModel, settings.SourceCode }),
             TaskStage.Subtitles => AtomicFile.Hash(new { Pipeline = pipeline.SegmentationIdentity, settings.ZeroDurationToleranceMs,
+                OptimizeRetryRequests = pipeline.Method == SegmentationMethod.Model && settings.OptimizeRetryRequests,
                 settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle,
                 Model = pipeline.Method == SegmentationMethod.Program ? null : ModelProfile.ExecutionParameters(settings) }),
             _ => AtomicFile.Hash(new { Model = ModelProfile.ExecutionParameters(settings), Pipeline = pipeline.TranslationIdentity, settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle })
@@ -105,6 +106,7 @@ public sealed class ProjectTaskService(IDesktopJobService jobs, ProjectStore sto
         {
             lock (gate)
             {
+                if (value.AuditWarning.Length > 0) stage.AuditWarning = value.AuditWarning;
                 if (value.UnitStates is not null)
                 {
                     stage.WorkPlanKnown = true;

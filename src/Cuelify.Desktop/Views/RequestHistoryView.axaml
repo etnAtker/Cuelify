@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Cuelify.Desktop.ViewModels" xmlns:translation="using:Cuelify.Core.Translation" x:Class="Cuelify.Desktop.Views.RequestHistoryView" x:DataType="vm:GenerationAuditViewModel">
+  <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,16,0,0">
+    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold" />
+    <WrapPanel Grid.Row="1" Margin="0,8,0,8">
+      <Button Content="刷新记录" Command="{Binding ReloadCommand}" Margin="0,0,8,4" />
+      <Button Content="打开记录目录" Command="{Binding OpenDirectoryCommand}" Margin="0,0,8,4" />
+      <CheckBox Content="只看失败" IsChecked="{Binding OnlyFailures}" Margin="0,0,12,4" />
+      <CheckBox Content="只看修复与补翻" IsChecked="{Binding OnlyRepairs}" Margin="0,0,12,4" />
+      <CheckBox Content="只看所选字幕" IsChecked="{Binding OnlySelection}" IsEnabled="{Binding HasSelection}" Margin="0,0,12,4" />
+    </WrapPanel>
+    <TextBlock Grid.Row="2" Text="{Binding Status}" Classes="muted" TextWrapping="Wrap" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite" />
+    <Grid Grid.Row="3" ColumnDefinitions="280,8,*">
+      <Grid RowDefinitions="Auto,*">
+        <TextBox Text="{Binding Search}" Watermark="搜索类型、模型或字幕范围" AutomationProperties.Name="搜索请求记录" Margin="0,0,0,8" />
+        <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" AutomationProperties.Name="请求记录">
+          <ListBox.ItemTemplate><DataTemplate x:DataType="vm:RequestHistoryRow"><StackPanel Spacing="4" Margin="0,6"><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" /><TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextWrapping="Wrap" /><TextBlock Text="{Binding Timing}" Classes="muted" FontSize="11" /></StackPanel></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+      <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
+        <WrapPanel Margin="0,0,0,8"><Button Content="复制当前页" Command="{Binding CopyCommand}" Margin="0,0,8,0" /><Button Content="查看上次 / 原调用" Command="{Binding FollowParentCommand}" IsEnabled="{Binding CanFollowParent}" Margin="0,0,8,0" /><CheckBox Content="JSON 易读格式" IsChecked="{Binding ReadableJson}" ToolTip.Tip="原始文件保留，关闭后查看原始正文。" /></WrapPanel>
+        <ComboBox Grid.Row="1" ItemsSource="{Binding Origins}" SelectedItem="{Binding Origin}" IsVisible="{Binding HasOrigins}" HorizontalAlignment="Stretch" Margin="0,0,0,8" AutomationProperties.Name="缓存原调用"><ComboBox.ItemTemplate><DataTemplate x:DataType="translation:GenerationAuditReference"><TextBlock Text="{Binding Id}" ToolTip.Tip="{Binding Directory}" /></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+        <TabControl Grid.Row="2" SelectedIndex="{Binding DetailTab}">
+          <TabItem Header="实际请求"><TextBox Text="{Binding RequestDisplay, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="实际请求正文" /></TabItem>
+          <TabItem Header="原始返回"><TextBox Text="{Binding ResponseDisplay, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="原始正常返回" /></TabItem>
+          <TabItem Header="生成文本"><TextBox Text="{Binding ContentText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="提取的生成文本" /></TabItem>
+          <TabItem Header="合并结果"><TextBox Text="{Binding CandidateText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="程序合并候选" /></TabItem>
+          <TabItem Header="验收与准备"><TextBox Text="{Binding ValidationText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="校验与提示词准备" /></TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+  </Grid>
+</UserControl>

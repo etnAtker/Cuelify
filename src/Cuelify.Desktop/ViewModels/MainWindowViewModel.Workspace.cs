@@ -98,6 +98,7 @@ public partial class MainWindowViewModel
         var result = ConfigurationStore.ReadSnapshot(item.Document.Options) ?? ConfigurationStore.ReadSnapshot(SelectedProject?.DefaultSettings) ?? SavedWorkspaceSettings;
         result = ConfigurationStore.Snapshot(result);
         result.ModelFiles = new(_savedSettings.ModelFiles);
+        result.OptimizeRetryRequests = _savedSettings.OptimizeRetryRequests;
         foreach (var model in _savedSettings.Models) result.Models[model.Key] = model.Value;
         foreach (var pipeline in _savedSettings.AllPipelines)
             if (_savedSettings.PipelineModelDefaults.TryGetValue(pipeline.Id, out var defaults))
@@ -132,6 +133,14 @@ public partial class MainWindowViewModel
         settings.Models[profile.Id] = profile; ConfigurationStore.ValidateSecrets(settings, Secrets);
         media.Document.ModelOverrides[kind] = profile.Id;
         media.Document.Options = JsonSerializer.SerializeToElement(settings);
+        await _projects.SaveTaskAsync(project.Id, media.Document);
+        RefreshProjectState();
+    }
+    internal async Task UsePipelineDefaultAsync(ProjectDocument project, MediaTaskItem media, TaskStage kind)
+    {
+        if (!CanManageProject || kind is not (TaskStage.Subtitles or TaskStage.Translation)) return;
+        using var projectLock = _projects.AcquireProject(project.Id);
+        media.Document.ModelOverrides.Remove(kind);
         await _projects.SaveTaskAsync(project.Id, media.Document);
         RefreshProjectState();
     }

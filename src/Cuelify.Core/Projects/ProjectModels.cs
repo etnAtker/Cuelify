@@ -35,6 +35,7 @@ public sealed class StageRecord
     [JsonIgnore] public bool HasPendingWork => !WorkPlanKnown || UnitStates.Values.Any(s => s is ProcessingState.NotStarted or ProcessingState.Running or ProcessingState.Cancelled or ProcessingState.Interrupted);
     public Dictionary<string, string> UnitErrors { get; set; } = [];
     public string Error { get; set; } = "";
+    public string AuditWarning { get; set; } = "";
     public DateTimeOffset? UpdatedAt { get; set; }
     [JsonIgnore] public bool IsReady => State == ProcessingState.Completed && !NeedsUpdate && !ResultUnavailable && ResultPath.Length > 0;
 }

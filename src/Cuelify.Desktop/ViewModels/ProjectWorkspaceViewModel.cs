@@ -73,6 +73,18 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         SetCurrentCommand = new AsyncRelayCommand(SetCurrentAsync, () => CanSetCurrent);
         StepOperationCommand = new AsyncRelayCommand<ProcessChoice>(ExecuteStepOperationAsync, choice => CanProcess && choice?.Available == true);
         SaveStepModelCommand = new AsyncRelayCommand(SaveStepModelAsync, () => _owner.CanManageProject && StepModel is not null);
+        UsePipelineDefaultCommand = new AsyncRelayCommand(async () =>
+        {
+            if (_owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media) return;
+            await _owner.UsePipelineDefaultAsync(project, media, ResultStage);
+            LoadStepModel(); RebuildStepOperations(); Refresh();
+        }, () => _owner.CanManageProject && NeedsModel && _task?.ModelOverrides.ContainsKey(ResultStage) == true);
+        OpenRequestsCommand = new AsyncRelayCommand(async () =>
+        {
+            if (_projectId is null || _mediaId is null || Version is null) return;
+            await _owner.ShowRequestHistoryAsync(_store.StageDirectory(_projectId, _mediaId, ResultStage, Version.Record.Version),
+                $"{_owner.SelectedMedia?.Name} · {SelectedStep?.Name} · {Version.Label}", Selection.SelectedItems.OfType<CueRow>().ToArray());
+        }, () => ShowCues && Version is not null);
         SaveSpeechModelCommand = new AsyncRelayCommand(async () =>
         {
             if (!_owner.CanManageProject || _owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media || string.IsNullOrWhiteSpace(SpeechModel)) return;
@@ -177,6 +189,15 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public IAsyncRelayCommand SetCurrentCommand { get; }
     public IAsyncRelayCommand<ProcessChoice> StepOperationCommand { get; }
     public IAsyncRelayCommand SaveStepModelCommand { get; }
+    public IAsyncRelayCommand UsePipelineDefaultCommand { get; }
+    public IAsyncRelayCommand OpenRequestsCommand { get; }
+    public string StepModelSource => !NeedsModel ? "" : StepModel?.Settings.ModelKey() != _loadedStepModelId ? "模型选择尚未保存。" :
+        _task?.ModelOverrides.ContainsKey(ResultStage) == true ? "此媒体指定模型；继续与失败重试沿用版本中的模型。" :
+        "使用管线默认模型；继续与失败重试沿用版本中的模型。";
+    public string AuditWarning => Version?.Record.AuditWarning ?? "";
+    public bool HasAuditWarning => AuditWarning.Length > 0;
+    public string ModelAndResultSettings => NeedsModel ? StepModelSource + " · " + ResultSettings : ResultSettings;
+    partial void OnResultSettingsChanged(string value) => OnPropertyChanged(nameof(ModelAndResultSettings));
     public string EmptySubtitleText => FailedOnly ? "没有失败的字幕" : SegmentationView ? "尚未生成分句" : "尚未生成字幕";
     public bool CanRetranslateSelected => _owner.CanManageProject && !IsOldVersion && Selection.Count > 0 && _task?.Translation.ResultPath.Length > 0;
     public string ExportText => IsOldVersion ? "导出此旧版本…" : "导出 SRT…";
@@ -207,6 +228,9 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
             nameof(CanRetranslateSelected), nameof(ExportText), nameof(BatchSummary), nameof(HasInterruptedBatch), nameof(HasRemovedMedia), nameof(SourceMissing), nameof(HasResultError), nameof(EmptySubtitleText), nameof(ShowSubtitleTools), nameof(CanProcess) }) OnPropertyChanged(name);
         foreach (var name in new[] { nameof(ShowWords), nameof(ShowChunks), nameof(ShowCues), nameof(ShowTranslation), nameof(NeedsModel), nameof(CanSetCurrent), nameof(CurrentVersionText) }) OnPropertyChanged(name);
         SetCurrentCommand.NotifyCanExecuteChanged(); SaveStepModelCommand.NotifyCanExecuteChanged();
+        UsePipelineDefaultCommand.NotifyCanExecuteChanged(); OpenRequestsCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(StepModelSource)); OnPropertyChanged(nameof(AuditWarning));
+        OnPropertyChanged(nameof(HasAuditWarning)); OnPropertyChanged(nameof(ModelAndResultSettings));
         SaveSpeechModelCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged(); RetranslateSelectedCommand.NotifyCanExecuteChanged();
         StepOperationCommand.NotifyCanExecuteChanged();
@@ -236,7 +260,8 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         _selectingMedia = true; ResultTab = value is null ? 0 : Steps.IndexOf(value); SegmentationView = value?.Kind == TaskStage.Subtitles; _selectingMedia = false;
         LoadStepModel(); RebuildStepOperations(); _owner.ObserveWorkspaceTask(LoadVersionsAsync()); Refresh();
     }
-    partial void OnStepModelChanged(ModelChoice? value) { if (!_loadingModel) SaveStepModelCommand.NotifyCanExecuteChanged(); }
+    partial void OnStepModelChanged(ModelChoice? value)
+    { if (!_loadingModel) SaveStepModelCommand.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(StepModelSource)); OnPropertyChanged(nameof(ModelAndResultSettings)); }
     private void LoadStepModel()
     {
         if (_owner.SelectedMedia is not { } media) return;

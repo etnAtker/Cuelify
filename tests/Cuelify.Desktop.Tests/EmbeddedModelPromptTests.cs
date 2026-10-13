@@ -377,7 +377,7 @@ public sealed class EmbeddedModelPromptTests
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
                 Assert.Equal(selected, model.SelectedEmbeddedModel); Assert.Equal(selected, selector.SelectedItem);
             }
-            Assert.Equal(4, changes); Assert.Equal(3, selector.ItemCount);
+            Assert.Equal(4, changes); Assert.Equal(EmbeddedModelCatalog.Presets.Count, selector.ItemCount);
             model.SettingsSectionIndex = 2; window.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
             using var frame = window.CaptureRenderedFrame(); Assert.NotNull(frame);
             var output = Environment.GetEnvironmentVariable("CUELIFY_UI_ARTIFACTS");

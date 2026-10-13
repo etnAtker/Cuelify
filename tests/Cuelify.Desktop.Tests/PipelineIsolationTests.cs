@@ -65,7 +65,7 @@ public sealed class PipelineIsolationTests
         node["PipelineLibrary"]![custom.Id]!["Segmentation"]!["UserTemplate"] = "旧联合：同时分句并翻译";
         var path = Path.Combine(fixture.Root, "settings.json"); await File.WriteAllTextAsync(path, node.ToJsonString());
         var loaded = (await fixture.Store.LoadAsync())!;
-        Assert.Equal(5, loaded.SchemaVersion); Assert.Equal(custom.Id, loaded.DefaultPipelineId);
+        Assert.Equal(AppSettings.CurrentSchemaVersion, loaded.SchemaVersion); Assert.Equal(custom.Id, loaded.DefaultPipelineId);
         Assert.Equal(SegmentationMethod.Model, loaded.GetPipeline().Method);
         Assert.Equal(SubtitlePipelinePresets.TwoStage.Segmentation, loaded.GetPipeline().Segmentation);
         Assert.Contains("旧联合", loaded.ArchivedPipelines[custom.Id].GetProperty("Segmentation").GetProperty("UserTemplate").GetString());
