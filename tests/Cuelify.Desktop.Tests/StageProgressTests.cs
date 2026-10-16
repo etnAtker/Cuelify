@@ -77,9 +77,9 @@ public sealed class StageProgressTests
             await Flush(); window.UpdateLayout();
             var bar = window.FindControl<ProgressBar>("ActiveProgressBar")!;
             Assert.False(bar.IsIndeterminate); Assert.Equal(segmentation ? 30 : 25, bar.Value);
-            Assert.True(model.Workspace.HasStepProgress);
+            Assert.True(model.Workspace.IsActiveStep);
             Assert.Equal("正在处理", model.Workspace.CurrentVersionText);
-            Assert.True(window.GetVisualDescendants().OfType<StackPanel>().Single(control => control.Name == "StepProgress").IsEffectivelyVisible);
+            Assert.DoesNotContain(window.GetVisualDescendants(), control => control.Name == "StepProgress");
             Assert.Contains(segmentation ? "300/1000 词" : "1/4 片", model.Workspace.ActiveProgressText);
             Assert.Contains(segmentation ? "12 词待确认" : "1 项失败", model.Workspace.ActiveProgressText);
             var count = window.FindControl<TextBlock>("ActiveProgressCount")!;
@@ -94,12 +94,12 @@ public sealed class StageProgressTests
             }
             model.Workspace.Version = new(new StageRecord { Version = Guid.NewGuid().ToString("N") }, Current: true);
             await model.WaitForWorkspaceAsync(); await Flush();
-            Assert.False(model.Workspace.HasStepProgress);
+            Assert.False(model.Workspace.IsActiveStep);
             Assert.Equal(segmentation ? 30 : 25, model.Workspace.ActiveProgressPercent);
             model.SelectedMedia = model.MediaTasks[1]; await model.WaitForWorkspaceAsync(); await Flush();
-            Assert.False(model.Workspace.HasStepProgress); Assert.Equal(segmentation ? 30 : 25, model.Workspace.ActiveProgressPercent);
+            Assert.False(model.Workspace.IsActiveStep); Assert.Equal(segmentation ? 30 : 25, model.Workspace.ActiveProgressPercent);
             model.CancelCommand.Execute(null); await operation;
-            Assert.False(model.IsBusy); Assert.False(model.Workspace.HasStepProgress);
+            Assert.False(model.IsBusy); Assert.False(model.Workspace.IsActiveStep);
         }
         finally
         {

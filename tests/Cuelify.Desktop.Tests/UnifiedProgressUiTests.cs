@@ -17,6 +17,41 @@ public sealed class UnifiedProgressUiTests
 {
     private static Task Flush() => Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background).GetTask();
 
+    [AvaloniaTheory]
+    [InlineData(900, 608, "深色")]
+    [InlineData(1240, 828, "浅色")]
+    public async Task RemainingTimeFitsGlobalActivityWithoutDuplicateStepProgress(int width, int height, string theme)
+    {
+        using var fixture = new Fixture(); await using var model = fixture.Model();
+        var window = new MainWindow { DataContext = model, Width = width, Height = height }; window.Show();
+        try
+        {
+            await model.InitializeCommand.ExecuteAsync(null); model.Settings.Theme = theme;
+            var path = Path.Combine(fixture.Root, "预计剩余时间验证.mp4"); await File.WriteAllTextAsync(path, "fixture");
+            await model.AddMediaPathsAsync([path]); model.ShowWorkspaceCommand.Execute(null);
+            using var scope = model.Activity.Begin("正在识别：预计剩余时间验证.mp4", immediate: true);
+            scope.Update(model.Activity.Message, new(2, 10, Running: 1) { ShowWaiting = true }, "片");
+            await Task.Delay(1100);
+            scope.Update(model.Activity.Message, new(4, 10, Running: 1) { ShowWaiting = true }, "片");
+            await Flush(); window.UpdateLayout();
+            var remaining = window.FindControl<TextBlock>("ActiveRemainingTime")!;
+            Assert.True(model.Activity.HasRemaining); Assert.True(remaining.IsEffectivelyVisible);
+            Assert.Contains("本步骤预计剩余", remaining.Text);
+            var origin = remaining.TranslatePoint(default, window)!.Value;
+            Assert.True(origin.X >= 0 && origin.X + remaining.Bounds.Width <= width);
+            Assert.True(origin.Y >= 0 && origin.Y + remaining.Bounds.Height <= height);
+            var bar = Assert.Single(window.GetVisualDescendants().OfType<ProgressBar>(), c => c.IsEffectivelyVisible);
+            Assert.Equal("ActiveProgressBar", bar.Name); Assert.Equal(40, bar.Value);
+            Assert.DoesNotContain(window.GetVisualDescendants(), c => c.Name == "StepProgress");
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(2);
+            var output = Environment.GetEnvironmentVariable("CUELIFY_UI_ARTIFACTS");
+            if (!string.IsNullOrWhiteSpace(output))
+            { Directory.CreateDirectory(output); using var frame = window.CaptureRenderedFrame(); frame!.Save(Path.Combine(output, $"remaining-{width}-{theme}.png")); }
+            model.Activity.Cancel(); await Flush(); Assert.False(remaining.IsEffectivelyVisible);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task FeedbackDelaysShortOperationsRejectsStaleScopesAndFreezesCancellation()
     {
@@ -90,7 +125,7 @@ public sealed class UnifiedProgressUiTests
             operation = WorkspaceTestActions.ExecuteAsync(model, (translation ? "Translation" : "Chunking") + ":Restart");
             await (translation ? fixture.Jobs.TranslationStarted.Task : fixture.Jobs.ChunkingStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
             await Flush(); window.UpdateLayout();
-            Assert.True(model.Workspace.HasStepProgress);
+            Assert.True(model.Workspace.IsActiveStep);
             var bar = window.FindControl<ProgressBar>("ActiveProgressBar")!;
             Assert.Equal(translation ? 50 : 25, bar.Value); Assert.False(bar.IsIndeterminate);
             Assert.Contains(translation ? "1/2 条" : "1.0/4.0 MB", model.Activity.CountText);
@@ -106,11 +141,11 @@ public sealed class UnifiedProgressUiTests
             if (!translation)
             {
                 chunkProgress!.Report(new("VadAnalyzing")); await Flush();
-                Assert.True(model.Workspace.HasStepProgress, $"步骤={model.Workspace.ResultStage}");
+                Assert.True(model.Workspace.IsActiveStep, $"步骤={model.Workspace.ResultStage}");
                 Assert.True(model.Activity.IsIndeterminate, $"阶段={model.Activity.Message}，计数={model.Activity.CountText}"); Assert.Empty(model.Activity.CountText);
             }
             model.SelectedMedia = null; await model.WaitForWorkspaceAsync(); await Flush();
-            Assert.False(model.Workspace.HasStepProgress); Assert.True(model.Activity.IsVisible);
+            Assert.False(model.Workspace.IsActiveStep); Assert.True(model.Activity.IsVisible);
             model.CancelCommand.Execute(null); Assert.Equal("正在取消…", model.Activity.Message);
             await operation; Assert.False(model.Activity.IsActive);
         }

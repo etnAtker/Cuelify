@@ -147,11 +147,10 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     private TaskStage _progressStage;
     private StageWorkProgress? _activeWork;
     private string _progressMessage = "";
-    public OperationProgressViewModel Progress => _owner.Activity;
     public OperationProgressViewModel LoadingProgress { get; } = new();
     public bool HasActiveProgress => _activeWork is { Total: > 0 };
     public double ActiveProgressPercent => _activeWork?.Percent ?? 0;
-    public bool HasStepProgress => _owner.IsProcessing && _progressMediaId == _mediaId && _progressStage == ResultStage &&
+    public bool IsActiveStep => _owner.IsProcessing && _progressMediaId == _mediaId && _progressStage == ResultStage &&
         (Version is null || Version.Record.Version == _task?.Stage(ResultStage).Version);
     public string ActiveProgressText
     {
@@ -185,7 +184,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public bool ShowTranslation => ResultStage == TaskStage.Translation;
     public bool NeedsModel => ResultStage == TaskStage.Translation || ResultStage == TaskStage.Subtitles && _segmentationMethod != SegmentationMethod.Program;
     public bool CanSetCurrent => _owner.CanManageProject && Version is { Record.Archived: false } && _task?.Stage(ResultStage).Version != Version.Record.Version;
-    public string CurrentVersionText => Version is null ? HasStepProgress ? "正在处理" : "未开始" : Version.Record.Version == _task?.Stage(ResultStage).Version ? "当前版本" : "预览历史版本";
+    public string CurrentVersionText => Version is null ? IsActiveStep ? "正在处理" : "未开始" : Version.Record.Version == _task?.Stage(ResultStage).Version ? "当前版本" : "预览历史版本";
     public IAsyncRelayCommand SetCurrentCommand { get; }
     public IAsyncRelayCommand<ProcessChoice> StepOperationCommand { get; }
     public IAsyncRelayCommand SaveStepModelCommand { get; }
@@ -223,7 +222,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public void Refresh()
     {
         _owner.RefreshActivityVisibility();
-        foreach (var name in new[] { nameof(HasActiveProgress), nameof(ActiveProgressPercent), nameof(ActiveProgressText), nameof(HasStepProgress) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(HasActiveProgress), nameof(ActiveProgressPercent), nameof(ActiveProgressText), nameof(IsActiveStep) }) OnPropertyChanged(name);
         foreach (var name in new[] { nameof(CanSubmit), nameof(HasProjects), nameof(HasWords), nameof(HasChunks), nameof(HasCues), nameof(HasVersions), nameof(HasFailedUnits),
             nameof(CanRetranslateSelected), nameof(ExportText), nameof(BatchSummary), nameof(HasInterruptedBatch), nameof(HasRemovedMedia), nameof(SourceMissing), nameof(HasResultError), nameof(EmptySubtitleText), nameof(ShowSubtitleTools), nameof(CanProcess) }) OnPropertyChanged(name);
         foreach (var name in new[] { nameof(ShowWords), nameof(ShowChunks), nameof(ShowCues), nameof(ShowTranslation), nameof(NeedsModel), nameof(CanSetCurrent), nameof(CurrentVersionText) }) OnPropertyChanged(name);
