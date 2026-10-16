@@ -12,14 +12,40 @@
       <TabItem Header="语音识别">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
           <StackPanel Classes="settings-form" Spacing="10" IsEnabled="{Binding CanConfigure}">
+            <TextBlock Text="识别引擎" />
+            <ComboBox ItemsSource="{Binding SpeechProviderNames}" SelectedIndex="{Binding SpeechProviderIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="识别引擎" />
+            <StackPanel IsVisible="{Binding !IsCrispAsr}" Spacing="8">
             <views:CredentialStatusView />
             <TextBlock Text="ElevenLabs API 密钥" />
             <TextBox AutomationProperties.Name="ElevenLabs API 密钥" Text="{Binding ElevenLabsKey}" LostFocus="OnCredentialLostFocus" PasswordChar="●" IsEnabled="{Binding CanEditCredentials}" MaxLength="4096" />
             <TextBlock Classes="muted" Text="音频将上传至 ElevenLabs 识别，可能产生费用。密钥通过主密码加密保存。" />
+            <TextBlock Text="ElevenLabs 模型" />
+            <TextBox Text="{Binding Settings.AsrModel}" AutomationProperties.Name="ElevenLabs 模型" />
+            </StackPanel>
+            <StackPanel IsVisible="{Binding IsCrispAsr}" Spacing="8">
+              <TextBlock Text="CrispASR 运行程序" />
+              <TextBox Text="{Binding Settings.CrispProgramPath}" AutomationProperties.Name="CrispASR 运行程序路径" />
+              <WrapPanel ItemSpacing="8" LineSpacing="8"><Button Content="下载 CrispASR" Command="{Binding DownloadCrispRuntimeCommand}" /><Button Content="选择运行程序" Command="{Binding ChooseCrispProgramCommand}" /></WrapPanel>
+              <TextBlock Text="识别模型" />
+              <ComboBox ItemsSource="{Binding CrispModels}" SelectedItem="{Binding SelectedCrispModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="CrispASR 模型" />
+              <Button Content="下载模型" Command="{Binding DownloadCrispModelsCommand}" />
+              <TextBlock Text="识别模型文件" />
+              <TextBox Text="{Binding Settings.CrispModelPath}" AutomationProperties.Name="CrispASR 模型路径" />
+              <Button Content="选择模型文件" Command="{Binding ChooseCrispModelCommand}" />
+              <StackPanel IsVisible="{Binding NeedsCrispAligner}" Spacing="8">
+                <TextBlock Text="对齐模型文件" />
+                <TextBox Text="{Binding Settings.CrispAlignerPath}" AutomationProperties.Name="CrispASR 对齐模型路径" />
+                <Button Content="选择对齐模型" Command="{Binding ChooseCrispAlignerCommand}" />
+              </StackPanel>
+              <TextBlock Classes="muted" Text="音频在本机识别，需要支持 Vulkan 的显卡。" TextWrapping="Wrap" />
+              <TextBlock Classes="muted" Text="{Binding CrispFilesStatus}" TextWrapping="Wrap" />
+              <StackPanel IsVisible="{Binding IsCrispPreparing}"><views:ProgressStatusView DataContext="{Binding Activity}" /></StackPanel>
+              <TextBlock Classes="muted" Text="{Binding CrispStatus}" TextWrapping="Wrap" />
+              <TextBlock Text="识别超时 / 秒" /><NumericUpDown Value="{Binding Settings.CrispTimeoutSeconds}" Minimum="1" Maximum="3600" AutomationProperties.Name="CrispASR 识别超时" />
+            </StackPanel>
             <Expander Header="识别与音频高级参数">
               <StackPanel Spacing="8">
-                <TextBlock Text="语音识别模型" />
-                <TextBox Text="{Binding Settings.AsrModel}" AutomationProperties.Name="语音识别模型" />
+                <TextBlock IsVisible="{Binding IsCrispAsr}" Classes="muted" Text="{Binding CrispChunkHint}" />
                 <TextBlock Text="FFmpeg 路径" />
                 <TextBox Text="{Binding Settings.FfmpegPath}" AutomationProperties.Name="FFmpeg 路径" />
                 <TextBlock Text="ffprobe 路径" />
@@ -27,11 +53,11 @@
                 <TextBlock Text="Silero ONNX 路径" />
                 <TextBox Text="{Binding Settings.VadPath}" AutomationProperties.Name="Silero ONNX 路径" />
                 <TextBlock Text="目标分片时长 / 秒" />
-                <NumericUpDown Value="{Binding Settings.ChunkTargetSeconds}" Minimum="1" Maximum="3600" AutomationProperties.Name="目标分片时长 / 秒" />
+                <NumericUpDown Value="{Binding Settings.ChunkTargetSeconds}" Minimum="1" Maximum="{Binding SpeechChunkLimitSeconds}" AutomationProperties.Name="目标分片时长 / 秒" />
                 <TextBlock Text="最大分片时长 / 秒" />
-                <NumericUpDown Value="{Binding Settings.ChunkMaximumSeconds}" Minimum="1" Maximum="36000" AutomationProperties.Name="最大分片时长 / 秒" />
+                <NumericUpDown Value="{Binding Settings.ChunkMaximumSeconds}" Minimum="1" Maximum="{Binding SpeechChunkLimitSeconds}" AutomationProperties.Name="最大分片时长 / 秒" />
                 <TextBlock Text="切点前后搜索时长 / 秒" />
-                <NumericUpDown Value="{Binding Settings.ChunkSearchSeconds}" Minimum="0" Maximum="300" AutomationProperties.Name="切点前后搜索时长 / 秒" />
+                <NumericUpDown Value="{Binding Settings.ChunkSearchSeconds}" Minimum="0" Maximum="300" Increment="0.5" AutomationProperties.Name="切点前后搜索时长 / 秒" />
                 <TextBlock Text="音频片段重叠时长 / 毫秒" />
                 <NumericUpDown Value="{Binding Settings.OverlapMs}" Minimum="0" Maximum="1000" AutomationProperties.Name="音频片段重叠时长 / 毫秒" />
                 <TextBlock Text="零时长字幕显示时长 / 毫秒" />

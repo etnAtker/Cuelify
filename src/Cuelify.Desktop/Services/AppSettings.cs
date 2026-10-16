@@ -1,12 +1,16 @@
 using System.Globalization;
+using Cuelify.Core.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Cuelify.Core.Translation;
 using Cuelify.Infrastructure.Translation;
 using Cuelify.Infrastructure.Translation.Local;
+using Cuelify.Infrastructure.Speech;
+using System.Text.Json.Serialization;
 
 namespace Cuelify.Desktop.Services;
 
 public enum TranslationProvider { Compatible, DeepSeek, Local }
+public enum SpeechProvider { ElevenLabs, CrispASR }
 
 // 此对象仅包含可持久化的非敏感设置；Key 单独通过主密码加密保存。
 public partial class AppSettings : ObservableObject
@@ -15,6 +19,28 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty] private string ffprobePath = "ffprobe.exe";
     [ObservableProperty] private string vadPath = Path.Combine(AppContext.BaseDirectory, "Assets", "silero_vad.onnx");
     [ObservableProperty] private string asrModel = "scribe_v2";
+    [ObservableProperty] private SpeechProvider speechProvider;
+    [ObservableProperty] private string crispModelId = Cuelify.Infrastructure.Speech.CrispAsrModels.Default.Id;
+    [ObservableProperty] private string crispProgramPath = "";
+    [ObservableProperty] private string crispProgramVersion = "";
+    [JsonIgnore]
+    public string CrispModelPath
+    {
+        get => ModelFiles.GetValueOrDefault(CrispModelId)?.Path ?? "";
+        set { if (value == CrispModelPath) return; ModelFiles[CrispModelId] = new(value, ""); OnPropertyChanged(); }
+    }
+    [JsonIgnore]
+    public string CrispAlignerPath
+    {
+        get => ModelFiles.GetValueOrDefault(CrispAsrModels.Aligner.Id)?.Path ?? "";
+        set { if (value == CrispAlignerPath) return; ModelFiles[CrispAsrModels.Aligner.Id] = new(value, ""); OnPropertyChanged(); }
+    }
+    public void SetSpeechModelFile(string id, EmbeddedModelFile file)
+    {
+        ModelFiles[id] = file;
+        OnPropertyChanged(id == CrispAsrModels.Aligner.Id ? nameof(CrispAlignerPath) : nameof(CrispModelPath));
+    }
+    [ObservableProperty] private int crispTimeoutSeconds = 600;
     [ObservableProperty] private string sourceCode = "";
     [ObservableProperty] private string sourceLanguage = "自动识别";
     [ObservableProperty] private string targetLanguage = "中文";
@@ -46,15 +72,49 @@ public partial class AppSettings : ObservableObject
     [ObservableProperty] private int gpuLayers = 99;
     [ObservableProperty] private int contextSize = 4096;
     [ObservableProperty] private int localMaximumTokens = 256;
-    [ObservableProperty] private int chunkTargetSeconds = 180;
-    [ObservableProperty] private int chunkMaximumSeconds = 300;
-    [ObservableProperty] private int chunkSearchSeconds = 30;
+    public Dictionary<string, ChunkPlannerOptions> AsrChunkProfiles { get; set; } = new(StringComparer.Ordinal);
+    [JsonIgnore]
+    public string RecognitionModelKey => SpeechProvider == SpeechProvider.CrispASR ? CrispModelId : "elevenlabs:" + AsrModel;
+    [JsonIgnore]
+    public double ChunkTargetSeconds
+    {
+        get => CurrentChunks.TargetDuration.TotalSeconds;
+        set { AsrChunkProfiles[RecognitionModelKey] = CurrentChunks with { TargetDuration = TimeSpan.FromSeconds(value) }; OnPropertyChanged(); }
+    }
+    [JsonIgnore]
+    public double ChunkMaximumSeconds
+    {
+        get => CurrentChunks.MaximumDuration.TotalSeconds;
+        set { AsrChunkProfiles[RecognitionModelKey] = CurrentChunks with { MaximumDuration = TimeSpan.FromSeconds(value) }; OnPropertyChanged(); }
+    }
+    [JsonIgnore]
+    public double ChunkSearchSeconds
+    {
+        get => CurrentChunks.SearchRadius.TotalSeconds;
+        set { AsrChunkProfiles[RecognitionModelKey] = CurrentChunks with { SearchRadius = TimeSpan.FromSeconds(value) }; OnPropertyChanged(); }
+    }
     [ObservableProperty] private bool alwaysChunk;
     [ObservableProperty] private int asrConcurrency = 2;
     [ObservableProperty] private double vadThreshold = .5;
     [ObservableProperty] private int minimumSpeechMs = 250;
     [ObservableProperty] private int minimumSilenceMs = 400;
-    [ObservableProperty] private int overlapMs = 250;
+    [JsonIgnore]
+    public double OverlapMs
+    {
+        get => CurrentChunks.ForcedOverlap.TotalMilliseconds;
+        set { AsrChunkProfiles[RecognitionModelKey] = CurrentChunks with { ForcedOverlap = TimeSpan.FromMilliseconds(value) }; OnPropertyChanged(); }
+    }
+    private ChunkPlannerOptions CurrentChunks => AsrChunkProfiles.GetValueOrDefault(RecognitionModelKey) ??
+        (SpeechProvider == SpeechProvider.CrispASR ? CrispAsrModels.Describe(CrispModelId).Chunks : new());
+    partial void OnSpeechProviderChanged(SpeechProvider value) => NotifyRecognitionSelection();
+    partial void OnCrispModelIdChanged(string value) => NotifyRecognitionSelection();
+    partial void OnAsrModelChanged(string value) => NotifyRecognitionSelection();
+    private void NotifyRecognitionSelection()
+    {
+        OnPropertyChanged(nameof(ChunkTargetSeconds)); OnPropertyChanged(nameof(ChunkMaximumSeconds));
+        OnPropertyChanged(nameof(ChunkSearchSeconds)); OnPropertyChanged(nameof(OverlapMs));
+        OnPropertyChanged(nameof(CrispModelPath));
+    }
     [ObservableProperty] private int zeroDurationToleranceMs = 500;
     [ObservableProperty] private long maximumUploadBytes = 2_900_000_000;
     [ObservableProperty] private string theme = "系统";
@@ -162,6 +222,19 @@ public partial class AppSettings : ObservableObject
         ModelPath = ModelPath, GpuLayers = GpuLayers, ContextSize = checked((uint)ContextSize),
         MaximumTokens = LocalMaximumTokens, InferenceTimeout = TimeSpan.FromSeconds(TimeoutSeconds)
     };
+    public Cuelify.Infrastructure.Speech.CrispAsrOptions CrispOptions() => new(CrispProgramPath, CrispModelPath,
+        CrispAsrModels.Describe(CrispModelId).Aligner is null ? "" : CrispAlignerPath,
+        Cuelify.Infrastructure.Speech.CrispAsrModels.LanguageCode(Cuelify.Infrastructure.Speech.SpeechLanguages.AsrCode(
+            Cuelify.Infrastructure.Speech.SpeechLanguages.Resolve(SourceLanguage), SourceCode), CrispModelId), TimeSpan.FromSeconds(CrispTimeoutSeconds)) { ModelId = CrispModelId };
+    public ChunkPlannerOptions RecognitionChunks()
+    {
+        var chunks = CurrentChunks with { MinimumSilence = TimeSpan.FromMilliseconds(MinimumSilenceMs),
+            MaximumUploadBytes = MaximumUploadBytes, AlwaysChunk = AlwaysChunk };
+        chunks.Validate();
+        if (SpeechProvider == SpeechProvider.CrispASR && chunks.MaximumDuration > CrispAsrModels.Describe(CrispModelId).Chunks.MaximumDuration)
+            throw new ArgumentException($"{CrispAsrModels.Get(CrispModelId).Name} 的分片上限为 {CrispAsrModels.Describe(CrispModelId).Chunks.MaximumDuration.TotalSeconds} 秒，请调整分片设置。");
+        return chunks;
+    }
     private static double? Number(string value, string label)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;

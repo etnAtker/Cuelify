@@ -87,8 +87,9 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         }, () => ShowCues && Version is not null);
         SaveSpeechModelCommand = new AsyncRelayCommand(async () =>
         {
-            if (!_owner.CanManageProject || _owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media || string.IsNullOrWhiteSpace(SpeechModel)) return;
+            if (!_owner.CanManageProject || _owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media || !IsCrispSpeech && string.IsNullOrWhiteSpace(SpeechModel)) return;
             var settings = _owner.MediaSettings(media); settings.AsrModel = SpeechModel.Trim();
+            settings.SpeechProvider = (SpeechProvider)SpeechProviderIndex; settings.CrispModelId = SelectedCrispModel.Id;
             await _owner.SaveMediaSettingsAsync(project, media, settings);
         }, () => _owner.CanManageProject);
         SettingsCommand = new RelayCommand(OpenSettings);
@@ -119,6 +120,11 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     [ObservableProperty] private StepItem? selectedStep;
     [ObservableProperty] private ModelChoice? stepModel;
     [ObservableProperty] private string speechModel = "scribe_v2";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCrispSpeech))] private int speechProviderIndex;
+    public string[] SpeechProviders => _owner.SpeechProviderNames;
+    public bool IsCrispSpeech => SpeechProviderIndex == (int)SpeechProvider.CrispASR;
+    public IReadOnlyList<Cuelify.Infrastructure.Translation.Local.EmbeddedModel> CrispModels => _owner.CrispModels;
+    [ObservableProperty] private Cuelify.Infrastructure.Translation.Local.EmbeddedModel selectedCrispModel = Cuelify.Infrastructure.Speech.CrispAsrModels.Default;
     public IAsyncRelayCommand SaveSpeechModelCommand { get; }
     public ObservableCollection<BatchPreviewRow> BatchRows { get; } = [];
     [ObservableProperty] private int resultTab = 2;
@@ -268,6 +274,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         var settings = _owner.MediaSettings(media);
         var selectedId = settings.StepModelId(ResultStage, media.Document);
         SpeechModel = settings.AsrModel;
+        SpeechProviderIndex = (int)settings.SpeechProvider; SelectedCrispModel = Cuelify.Infrastructure.Speech.CrispAsrModels.Get(settings.CrispModelId);
         Models.Clear(); foreach (var choice in _owner.WorkspaceModels(settings)) Models.Add(choice);
         StepModel = Models.FirstOrDefault(m => m.Settings.ModelKey() == selectedId);
         _loadedStepModelId = StepModel?.Settings.ModelKey();
@@ -355,6 +362,8 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
                 var stage = selected.Record;
                 var settings = ConfigurationStore.ReadSnapshot(stage.Settings);
                 settingsText = settings is null ? "" : DescribeSettings(settings) + (kind == TaskStage.Translation || kind == TaskStage.Subtitles && settings.GetPipeline().Method != SegmentationMethod.Program ? " · " + settings.ModelName() : "");
+                if (kind == TaskStage.Asr && settings is not null) settingsText += settings.SpeechProvider == SpeechProvider.CrispASR
+                    ? " · CrispASR · " + Cuelify.Infrastructure.Speech.CrispAsrModels.Get(settings.CrispModelId).Name : " · ElevenLabs · " + settings.AsrModel;
                 error = stage.Error;
                 if (kind == TaskStage.Asr) failures.AddRange(stage.FailedUnits.Select(id => new FailedUnitRow(int.TryParse(id, out var index) ? $"分片 {index + 1}" : id, stage.UnitErrors.GetValueOrDefault(id, "识别失败，请重试。"))));
                 if (stage.ResultPath.Length > 0)

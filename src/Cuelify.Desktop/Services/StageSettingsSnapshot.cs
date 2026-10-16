@@ -14,12 +14,27 @@ public static class StageSettingsSnapshot
         var names = kind switch
         {
             TaskStage.Chunking => new[] { "FfmpegPath", "FfprobePath", "VadPath", "VadThreshold", "MinimumSpeechMs", "MinimumSilenceMs",
-                "ChunkTargetSeconds", "ChunkMaximumSeconds", "ChunkSearchSeconds", "OverlapMs", "MaximumUploadBytes", "AlwaysChunk" },
-            TaskStage.Asr => ["FfmpegPath", "FfprobePath", "AsrModel", "SourceCode", "AsrConcurrency", "MaximumAttempts", "MaximumUploadBytes"],
+                "AsrChunkProfiles", "MaximumUploadBytes", "AlwaysChunk", "SpeechProvider", "AsrModel", "CrispModelId" },
+            TaskStage.Asr => ["FfmpegPath", "FfprobePath", "AsrModel", "SourceCode", "SourceLanguage", "AsrConcurrency", "MaximumAttempts", "MaximumUploadBytes",
+                "SpeechProvider", "CrispModelId", "CrispProgramPath", "CrispProgramVersion", "ModelFiles", "CrispTimeoutSeconds"],
             _ => ["SourceLanguage", "TargetLanguage", "TargetStyle", "MaximumAttempts", "ZeroDurationToleranceMs"]
         };
         var node = new JsonObject { ["SchemaVersion"] = AppSettings.CurrentSchemaVersion };
         foreach (var name in names) node[name] = all[name]?.DeepClone();
+        if (kind == TaskStage.Chunking)
+            node[nameof(AppSettings.AsrChunkProfiles)] = new JsonObject { [settings.RecognitionModelKey] = JsonSerializer.SerializeToNode(settings.RecognitionChunks()) };
+        if (kind == TaskStage.Asr)
+        {
+            var files = new JsonObject();
+            if (settings.SpeechProvider == SpeechProvider.CrispASR)
+            {
+                if (settings.ModelFiles.TryGetValue(settings.CrispModelId, out var model))
+                    files[settings.CrispModelId] = JsonSerializer.SerializeToNode(model);
+                if (Cuelify.Infrastructure.Speech.CrispAsrModels.Describe(settings.CrispModelId).Aligner is { } aligner && settings.ModelFiles.TryGetValue(aligner.Id, out var alignment))
+                    files[aligner.Id] = JsonSerializer.SerializeToNode(alignment);
+            }
+            node[nameof(AppSettings.ModelFiles)] = files;
+        }
         if (kind == TaskStage.Subtitles) node[nameof(AppSettings.OptimizeRetryRequests)] = settings.OptimizeRetryRequests;
         if (kind is TaskStage.Subtitles or TaskStage.Translation)
         {

@@ -43,12 +43,13 @@ public partial class MainWindowViewModel
     public string TaskCredentialHint => IsFileStep ? SpeechCredentialHint : RunCredentialHint;
     public bool HasTaskCredentialHint => !string.IsNullOrEmpty(TaskCredentialHint);
     public bool NeedsMasterPassword => !IsUnlocked;
-    public bool NeedsSpeechKey => IsUnlocked && string.IsNullOrWhiteSpace(ElevenLabsKey);
+    public bool NeedsSpeechKey => !IsCrispAsr && IsUnlocked && string.IsNullOrWhiteSpace(ElevenLabsKey);
     public bool NeedsTranslationKey => IsUnlocked && !IsFileStep && !string.IsNullOrEmpty(TranslationCredentialHint((TranslationProvider)TaskProviderIndex, _savedSettings.BaseUrl));
     public bool CanNext => CanConfigure && !string.IsNullOrWhiteSpace(InputPath) && string.IsNullOrEmpty(SpeechCredentialHint);
     public bool CanTestEngine => CanConfigure && string.IsNullOrEmpty(EngineCredentialHint);
     public bool ShowResume => CanContinue && IsResultsStep && !IsBusy;
-    private string SpeechCredentialHint => !HasMasterPassword ? "请先设置主密码。" : !IsUnlocked ? "请先解锁已保存的密钥。" :
+    private string SpeechCredentialHint => SpeechCredentialHintFor((_taskOptionBase ?? _savedSettings).SpeechProvider);
+    private string SpeechCredentialHintFor(SpeechProvider provider) => provider == SpeechProvider.CrispASR ? "" : !HasMasterPassword ? "请先设置主密码。" : !IsUnlocked ? "请先解锁已保存的密钥。" :
         string.IsNullOrWhiteSpace(ElevenLabsKey) ? "尚未填写 ElevenLabs API 密钥。" : "";
     private string RunCredentialHint
     {
@@ -63,7 +64,7 @@ public partial class MainWindowViewModel
             var needsTranslation = task is null || !task.Translation.IsReady || needsAsr ||
                 ProjectTaskService.ConfigurationChanged(task.Subtitles, Core.Projects.TaskStage.Subtitles, settings) ||
                 ProjectTaskService.ConfigurationChanged(task.Translation, Core.Projects.TaskStage.Translation, settings);
-            return string.Join(" ", new[] { needsAsr ? SpeechCredentialHint : "",
+            return string.Join(" ", new[] { needsAsr ? SpeechCredentialHintFor(settings.SpeechProvider) : "",
                 needsTranslation ? TranslationCredentialHint((TranslationProvider)TaskProviderIndex, settings.BaseUrl) : "" }.Where(v => v.Length > 0));
         }
     }

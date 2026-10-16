@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Cuelify.Core.Media;
 using Cuelify.Core.Translation;
 using Cuelify.Infrastructure.Storage;
 using Cuelify.Infrastructure.Speech;
@@ -15,6 +17,9 @@ public sealed class ConfigurationStore(string? root = null)
     public AppSettings CreateDefaults()
     {
         var settings = new AppSettings { LocalModelId = EmbeddedModelCatalog.Default.Id, ModelPath = DefaultModelPath(EmbeddedModelCatalog.Default), LlamaServerPath = DefaultLlamaServerPath };
+        settings.CrispModelPath = DefaultModelPath(CrispAsrModels.Default);
+        settings.CrispAlignerPath = DefaultModelPath(CrispAsrModels.Aligner);
+        settings.CrispProgramPath = Path.Combine(Root, "CrispASR", "crispasr.exe");
         PopulateModels(settings); return settings;
     }
     public string LastLoadNotice { get; private set; } = "";
@@ -31,7 +36,7 @@ public sealed class ConfigurationStore(string? root = null)
             File.Copy(path, Path.Combine(Root, $"settings.schema{version}-{Guid.NewGuid():N}.backup"));
             var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(document.RootElement).GetRawText())!;
             node[nameof(AppSettings.SchemaVersion)] = AppSettings.CurrentSchemaVersion;
-            var upgraded = node.Deserialize<AppSettings>() ?? throw new InvalidDataException("设置内容无效。");
+            var upgraded = ReadSpeechSettings(node.AsObject());
             var key = upgraded.ModelKey();
             if (version == 3 && node["ModelPipelineBindings"]?[key]?["PipelineId"]?.GetValue<string>() is { } legacyPipeline)
                 upgraded.DefaultPipelineId = legacyPipeline;
@@ -52,7 +57,7 @@ public sealed class ConfigurationStore(string? root = null)
             return defaults;
         }
         if (version != AppSettings.CurrentSchemaVersion) throw new InvalidDataException("设置文件版本高于当前应用，请使用对应版本的应用。");
-        var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? throw new InvalidDataException("设置文件内容无效。");
+        var settings = ReadSpeechSettings(JsonNode.Parse(json)!.AsObject());
         foreach (var (id, pipeline) in settings.PipelineLibrary.ToArray())
             if (pipeline.Method == SegmentationMethod.Model) settings.PipelineLibrary[id] = pipeline with { SegmentationFormat = SegmentationOutputFormat.SourceTexts };
         PopulateModels(settings);
@@ -69,6 +74,8 @@ public sealed class ConfigurationStore(string? root = null)
     }
     public void PopulateModels(AppSettings settings)
     {
+        foreach (var file in CrispAsrModels.Presets.Append(CrispAsrModels.Aligner))
+            settings.ModelFiles.TryAdd(file.Id, new(DefaultModelPath(file), ""));
         var selected = ModelProfile.Capture(settings); settings.Models[selected.Id] = selected;
         var deepSeek = ModelProfile.Capture(new AppSettings());
         settings.Models.TryAdd(deepSeek.Id, deepSeek);
@@ -99,7 +106,9 @@ public sealed class ConfigurationStore(string? root = null)
             [nameof(AppSettings.SourceLanguage)] = "源语言", [nameof(AppSettings.TargetLanguage)] = "目标语言",
             [nameof(AppSettings.TargetStyle)] = "翻译风格", [nameof(AppSettings.BaseUrl)] = "服务地址",
             [nameof(AppSettings.CloudModel)] = "翻译模型名称", [nameof(AppSettings.ModelPath)] = "本地模型路径",
-            [nameof(AppSettings.LlamaServerPath)] = "运行程序路径", [nameof(AppSettings.AdvancedJson)] = "自定义请求参数"
+            [nameof(AppSettings.LlamaServerPath)] = "运行程序路径", [nameof(AppSettings.AdvancedJson)] = "自定义请求参数",
+            [nameof(AppSettings.CrispProgramPath)] = "CrispASR 运行程序", [nameof(AppSettings.CrispModelPath)] = "CrispASR 模型路径",
+            [nameof(AppSettings.CrispAlignerPath)] = "对齐模型路径"
         };
         foreach (var (name, label) in fields)
             CheckField(name, (string?)typeof(AppSettings).GetProperty(name)!.GetValue(settings), label);
@@ -170,11 +179,33 @@ public sealed class ConfigurationStore(string? root = null)
         var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(value).GetRawText())!.AsObject();
         // 缺字段的历史快照保持原有重试，不能套用新建配置的默认值。
         node[nameof(AppSettings.OptimizeRetryRequests)] ??= false;
-        return node.Deserialize<AppSettings>();
+        return ReadSpeechSettings(node);
+    }
+    private static AppSettings ReadSpeechSettings(JsonObject node)
+    {
+        var settings = node.Deserialize<AppSettings>() ?? throw new InvalidDataException("设置内容无效。");
+        // 只承接原有单模型字段；新快照直接保存独立资产和实际分片参数。
+        if (node[nameof(AppSettings.CrispModelPath)]?.GetValue<string>() is { } model)
+            settings.ModelFiles.TryAdd(settings.CrispModelId, new(model, ""));
+        if (node[nameof(AppSettings.CrispAlignerPath)]?.GetValue<string>() is { } aligner)
+            settings.ModelFiles.TryAdd(CrispAsrModels.Aligner.Id, new(aligner, ""));
+        if (!settings.AsrChunkProfiles.ContainsKey(settings.RecognitionModelKey) && node.ContainsKey(nameof(AppSettings.ChunkTargetSeconds)))
+        {
+            var local = settings.SpeechProvider == SpeechProvider.CrispASR;
+            double Read(string name, double fallback) => node[name]?.GetValue<double>() ?? fallback;
+            settings.AsrChunkProfiles[settings.RecognitionModelKey] = new ChunkPlannerOptions
+            {
+                TargetDuration = TimeSpan.FromSeconds(Math.Min(local ? 30 : double.MaxValue, Read(nameof(AppSettings.ChunkTargetSeconds), 180))),
+                MaximumDuration = TimeSpan.FromSeconds(Math.Min(local ? 30 : double.MaxValue, Read(nameof(AppSettings.ChunkMaximumSeconds), 300))),
+                SearchRadius = TimeSpan.FromSeconds(Math.Min(local ? 5 : double.MaxValue, Read(nameof(AppSettings.ChunkSearchSeconds), 30))),
+                ForcedOverlap = TimeSpan.FromMilliseconds(Read(nameof(AppSettings.OverlapMs), 250))
+            };
+        }
+        return settings;
     }
     public static void Validate(AppSettings settings, bool validateAllProfiles = true, Cuelify.Core.Projects.TaskStage? step = null)
     {
-        if (settings.SchemaVersion != AppSettings.CurrentSchemaVersion || settings.PipelineLibrary is null || settings.Models is null || settings.PipelineModelDefaults is null || settings.ModelFiles is null)
+        if (settings.SchemaVersion != AppSettings.CurrentSchemaVersion || settings.PipelineLibrary is null || settings.Models is null || settings.PipelineModelDefaults is null || settings.ModelFiles is null || settings.AsrChunkProfiles is null)
             throw new ArgumentException("设置文件版本或字幕管线库无效。");
         var source = SpeechLanguages.Resolve(settings.SourceLanguage);
         settings.SourceCode = SpeechLanguages.AsrCode(source, settings.SourceCode);
@@ -182,6 +213,9 @@ public sealed class ConfigurationStore(string? root = null)
         if (step is null or Cuelify.Core.Projects.TaskStage.Asr || step == Cuelify.Core.Projects.TaskStage.Subtitles && settings.GetPipeline().Method == SegmentationMethod.Program)
             if (settings.ZeroDurationToleranceMs is < 1 or > 7000) throw new ArgumentException("零时长字幕的显示时长应为 1～7000 毫秒。");
         if (!Enum.IsDefined(settings.Provider) || step is null && settings.Theme is not ("系统" or "浅色" or "深色")) throw new ArgumentException("提供商或主题无效。");
+        if (!Enum.IsDefined(settings.SpeechProvider) || settings.CrispTimeoutSeconds is < 1 or > 3600) throw new ArgumentException("识别引擎或超时配置无效。");
+        if (settings.SpeechProvider == SpeechProvider.CrispASR) _ = CrispAsrModels.Get(settings.CrispModelId);
+        if (step is null or Cuelify.Core.Projects.TaskStage.Chunking) _ = settings.RecognitionChunks();
         if (step == Cuelify.Core.Projects.TaskStage.Subtitles) settings.SegmentationSettings().Validate();
         else if (step is null or Cuelify.Core.Projects.TaskStage.Translation) settings.TranslationSettings().Validate();
         if (validateAllProfiles)

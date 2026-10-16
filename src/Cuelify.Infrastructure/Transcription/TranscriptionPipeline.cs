@@ -34,7 +34,7 @@ public sealed class TranscriptionFailedException(IReadOnlyList<int> failedChunks
 
 // 仅编排原文识别；翻译参数不会进入音频/VAD/ASR 缓存键。
 public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoiceActivityDetector? vad, IAsrClient asr,
-    string vadSignature, ElevenLabsAsrOptions asrOptions, string? cacheRoot = null, string asrCacheNamespace = "elevenlabs-scribe")
+    string vadSignature, AsrOptions asrOptions, string? cacheRoot = null, string asrCacheNamespace = "elevenlabs-scribe")
 {
     private readonly string _cacheRoot = cacheRoot ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify", "Jobs");
@@ -95,6 +95,7 @@ public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoice
                     progress?.Report(new("Transcribing", chunk.Index, chunks.Length));
                     var cacheKey = AtomicFile.Hash(new { Sha256 = prepared.AudioSha256, chunk.Start, chunk.End, asrCacheNamespace,
                         asrOptions.ModelId, asrOptions.LanguageCode, asrOptions.FileFormat, Protocol = "scribe-words-v1" });
+                    if (asrOptions.ExecutionIdentity.Length > 0) cacheKey = AtomicFile.Hash(new { cacheKey, asrOptions.ExecutionIdentity });
                     var path = Path.Combine(directory, $"asr-{cacheKey}.json");
                     var cached = await AtomicFile.ReadJsonAsync<AsrTranscript>(path, cancellationToken);
                     if (cached is null && reuseShared && workDirectory is not null)
@@ -178,6 +179,7 @@ public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoice
     private static string FailureCategory(Exception exception) => exception switch
     {
         ServiceCredentialException credential => credential.Message,
+        CrispAsrException local => "CrispASR:" + local.Message,
         AsrServiceException service => $"HTTP {(int)service.StatusCode}",
         InvalidDataException => "数据或缓存校验失败", OperationCanceledException => "取消或超时",
         TimeoutException => "超时", HttpRequestException => "网络失败", IOException => "文件或外部命令失败",

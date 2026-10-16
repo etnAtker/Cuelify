@@ -44,6 +44,7 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     private LocalTranslationEngine? _local;
     private LlamaServerBinary? _localBinary;
     private string? _localIdentity;
+    private CrispAsrClient? _speech;
     private IAudioProcessor Audio(AppSettings settings) => new FfmpegAudioProcessor(new ProcessCommandRunner(), settings.FfmpegPath, settings.FfprobePath);
     public Task<MediaInfo> ProbeAsync(string input, AppSettings settings, CancellationToken token) => Audio(settings).ProbeAsync(input, token);
 
@@ -52,14 +53,22 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     private static TranscriptionOptions RecognitionOptions(AppSettings settings) => new()
     {
         Cues = new CueBuilderOptions { ZeroDurationTolerance = TimeSpan.FromMilliseconds(settings.ZeroDurationToleranceMs) },
-        Concurrency = settings.AsrConcurrency, MaximumAttempts = settings.MaximumAttempts
+        Concurrency = settings.SpeechProvider == SpeechProvider.CrispASR ? 1 : settings.AsrConcurrency, MaximumAttempts = settings.MaximumAttempts
     };
-    private static ChunkPlannerOptions ChunkOptions(AppSettings settings) => new()
+    private static ChunkPlannerOptions ChunkOptions(AppSettings settings) => settings.RecognitionChunks();
+    private (TranscriptionPipeline Pipeline, IAsyncDisposable? Session) RecognitionPipeline(AppSettings settings, string key, string directory, IVoiceActivityDetector? vad = null, string signature = "prepared-chunks")
     {
-        TargetDuration = TimeSpan.FromSeconds(settings.ChunkTargetSeconds), MaximumDuration = TimeSpan.FromSeconds(settings.ChunkMaximumSeconds),
-        SearchRadius = TimeSpan.FromSeconds(settings.ChunkSearchSeconds), ForcedOverlap = TimeSpan.FromMilliseconds(settings.OverlapMs),
-        MaximumUploadBytes = settings.MaximumUploadBytes, AlwaysChunk = settings.AlwaysChunk
-    };
+        if (settings.SpeechProvider == SpeechProvider.ElevenLabs)
+        {
+            var cloud = AsrOptions(settings);
+            return (new(Audio(settings), vad, new ElevenLabsAsrClient(_http, () => key, cloud), signature, cloud, Path.Combine(_root, "Jobs")), null);
+        }
+        var options = settings.CrispOptions(); options.Validate();
+        var client = _speech = new CrispAsrClient(options, Path.Combine(directory, "Raw"));
+        return (new(Audio(settings), vad, client, signature,
+            new Cuelify.Infrastructure.Speech.AsrOptions { ModelId = settings.CrispModelId, LanguageCode = options.LanguageCode,
+                ExecutionIdentity = client.ExecutionIdentity }, Path.Combine(_root, "Jobs"), options.Model.Backend == "qwen3" ? "crispasr-qwen" : "crispasr-parakeet"), client);
+    }
     private static async Task<(IVoiceActivityDetector Vad, string Signature)> CreateVadAsync(AppSettings settings, CancellationToken token)
     {
         var options = new SileroVadOptions { Threshold = (float)settings.VadThreshold,
@@ -78,10 +87,16 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     public Task<TranscriptionResult> RecognizeChunksAsync(ChunkingResult prepared, AppSettings settings, string key, string directory,
         bool reuseShared, IReadOnlySet<int>? retryChunks, IProgress<TranscriptionProgress> progress, CancellationToken token) => Task.Run(async () =>
     {
-        var options = AsrOptions(settings);
         // 识别入口不加载 VAD；它只使用已经验证并持久化的分片成果。
-        var pipeline = new TranscriptionPipeline(Audio(settings), null, new ElevenLabsAsrClient(_http, () => key, options),
-            "prepared-chunks", options, Path.Combine(_root, "Jobs"));
+        if (settings.SpeechProvider == SpeechProvider.CrispASR)
+        {
+            var model = Cuelify.Infrastructure.Speech.CrispAsrModels.Describe(settings.CrispModelId);
+            if (prepared.Files.Any(f => f.Chunk.Duration > model.Chunks.MaximumDuration))
+                throw new ArgumentException($"{model.File.Name} 使用不超过 {model.Chunks.MaximumDuration.TotalSeconds} 秒的音频分片，请先重新执行分片步骤。");
+        }
+        if (settings.SpeechProvider == SpeechProvider.CrispASR) await ReleaseEmbeddedModelAsync();
+        var (pipeline, session) = RecognitionPipeline(settings, key, directory);
+        await using var runtime = session;
         return await pipeline.TranscribePreparedAsync(prepared, RecognitionOptions(settings), directory, retryChunks, progress, token, reuseShared);
     }, token);
     public Task<SubtitlePipelineResult> GenerateStageAsync(TranscriptionResult source, AppSettings settings, string key, string directory,
@@ -108,10 +123,10 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     public Task<TranscriptionResult> TranscribeAsync(string input, AppSettings settings, string key, IProgress<TranscriptionProgress> progress, CancellationToken token) => Task.Run(async () =>
     {
         var (vad, signature) = await CreateVadAsync(settings, token);
-        var asrOptions = AsrOptions(settings);
         var options = RecognitionOptions(settings) with { Chunks = ChunkOptions(settings) };
-        var pipeline = new TranscriptionPipeline(Audio(settings), vad, new ElevenLabsAsrClient(_http, () => key, asrOptions),
-            signature, asrOptions, Path.Combine(_root, "Jobs"));
+        if (settings.SpeechProvider == SpeechProvider.CrispASR) await ReleaseEmbeddedModelAsync();
+        var (pipeline, session) = RecognitionPipeline(settings, key, Path.Combine(_root, "Working", "CrispASR"), vad, signature);
+        await using var runtime = session;
         var temporary = Path.Combine(_root, "Working", Guid.NewGuid().ToString("N") + ".srt");
         try { return await pipeline.RunAsync(input, temporary, options, progress: progress, cancellationToken: token); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -138,6 +153,7 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
 
     private async Task<ITranslationEngine> EngineAsync(AppSettings settings, string key, CancellationToken token, IProgress<LocalPreparationProgress>? progress = null)
     {
+        if (_speech is not null) { await _speech.DisposeAsync(); _speech = null; }
         if (settings.Provider != TranslationProvider.Local)
             return settings.Provider == TranslationProvider.DeepSeek
                 ? new DeepSeekOfficialProvider(_http, () => key, settings.CloudOptions(), settings.ThinkingOptions())
@@ -244,12 +260,14 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     }, token);
     public async ValueTask ReleaseEmbeddedModelAsync()
     {
+        if (_speech is not null) await _speech.DisposeAsync();
+        _speech = null;
         if (_local is not null) await _local.DisposeAsync();
         _local = null; _localIdentity = null; _localBinary = null;
     }
     public async ValueTask DisposeAsync()
     {
-        if (_local is not null) await _local.DisposeAsync();
+        await ReleaseEmbeddedModelAsync();
         _http.Dispose();
     }
 }

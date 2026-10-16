@@ -36,6 +36,7 @@ internal static class UserErrorMessages
 
     public static string FromCategory(string category, string service = "翻译服务")
     {
+        if (category.StartsWith("CrispASR:", StringComparison.Ordinal)) return category[9..];
         if (category.StartsWith("HTTP ", StringComparison.Ordinal) && int.TryParse(category.AsSpan(5), out var code)) return Http((HttpStatusCode)code, service);
         if (category.StartsWith("Local:", StringComparison.Ordinal)) return Local(category[6..]);
         return category switch

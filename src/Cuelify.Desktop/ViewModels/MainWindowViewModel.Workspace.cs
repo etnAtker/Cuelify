@@ -27,7 +27,7 @@ public partial class MainWindowViewModel
     private (bool Speech, bool Translation) RequiredCredentials(MediaTaskItem media, string operation)
     {
         var steps = OperationSteps(media, operation).ToArray();
-        return (steps.Contains(TaskStage.Asr), steps.Any(k => NeedsCloud(media, k, operation)));
+        return (steps.Any(k => k == TaskStage.Asr && OperationSettings(media, k, operation).SpeechProvider == SpeechProvider.ElevenLabs), steps.Any(k => NeedsCloud(media, k, operation)));
     }
     private IEnumerable<TaskStage> OperationSteps(MediaTaskItem media, string operation) => operation == "Complete"
         ? StageExecutionPolicy.NeededStages(media.Document) : [operation == "TranslationSelected" ? TaskStage.Translation : Enum.Parse<TaskStage>(operation.Split(':')[0])];
@@ -46,11 +46,11 @@ public partial class MainWindowViewModel
         { await ManageMasterPasswordAsync(); if (!IsUnlocked) return false; }
         var missingCloud = OperationSteps(media, operation).Where(k => NeedsCloud(media, k, operation)).Select(k => OperationSettings(media, k, operation))
             .FirstOrDefault(s => TranslationCredentialHint(s.Provider, s.BaseUrl).Length > 0);
-        if (required.Speech && SpeechCredentialHint.Length > 0 || missingCloud is not null)
+        if (required.Speech && SpeechCredentialHintFor(SpeechProvider.ElevenLabs).Length > 0 || missingCloud is not null)
         {
             _pendingWorkspaceAction = async () => { if (await EnsureWorkspaceCredentialsAsync(project, media, operation, ids)) await ExecuteWorkspaceMediaAsync(project, media, operation, ids); };
             PendingRunDescription = $"配置密钥后继续处理：{media.Name}"; OnPropertyChanged(nameof(HasPendingRun));
-            if (required.Speech && SpeechCredentialHint.Length > 0) ConfigureSpeech();
+            if (required.Speech && SpeechCredentialHintFor(SpeechProvider.ElevenLabs).Length > 0) ConfigureSpeech();
             else { ProviderIndex = (int)missingCloud!.Provider; SettingsSectionIndex = 1; ShowSettings(); }
             Workspace.CloseDialogCommand.Execute(null); return false;
         }
@@ -63,8 +63,11 @@ public partial class MainWindowViewModel
         {
             if (!items.TryGetValue(entry.MediaId, out var media)) return false;
             var requested = ConfigurationStore.ReadSnapshot(entry.Settings) ?? MediaSettings(media);
-            return entry.Stages.Any(kind => kind == TaskStage.Asr || StageExecutionPolicy.NeedsCloud(kind,
-                StageExecutionPolicy.ResolveSettings(media.Document, kind, plan.FailedOnly ? ProcessingMode.RetryFailed : ProcessingMode.Complete, requested)));
+            return entry.Stages.Any(kind =>
+            {
+                var resolved = StageExecutionPolicy.ResolveSettings(media.Document, kind, plan.FailedOnly ? ProcessingMode.RetryFailed : ProcessingMode.Complete, requested);
+                return kind == TaskStage.Asr && resolved.SpeechProvider == SpeechProvider.ElevenLabs || StageExecutionPolicy.NeedsCloud(kind, resolved);
+            });
         });
         if (needsCredentials && !IsUnlocked)
         { await ManageMasterPasswordAsync(); if (!IsUnlocked) return false; }
@@ -109,6 +112,9 @@ public partial class MainWindowViewModel
     private void RefreshWorkspaceAssets(AppSettings settings)
     {
         settings.LlamaServerPath = _savedSettings.LlamaServerPath; settings.LlamaServerVersion = _savedSettings.LlamaServerVersion;
+        settings.CrispProgramPath = _savedSettings.CrispProgramPath; settings.CrispProgramVersion = _savedSettings.CrispProgramVersion;
+        foreach (var file in Cuelify.Infrastructure.Speech.CrispAsrModels.Presets.Append(Cuelify.Infrastructure.Speech.CrispAsrModels.Aligner))
+            if (_savedSettings.ModelFiles.TryGetValue(file.Id, out var saved)) settings.ModelFiles[file.Id] = saved;
         if (settings.Provider == TranslationProvider.Local)
         {
             var file = _savedSettings.ModelFiles.GetValueOrDefault(settings.LocalOptions().ModelId);

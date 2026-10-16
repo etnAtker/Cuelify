@@ -14,12 +14,24 @@ public sealed class ProcessCommandRunner : ICommandRunner
         var start = CreateStartInfo(command);
         using var process = new Process { StartInfo = start };
         if (!process.Start()) throw new IOException("无法启动外部命令。");
-        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-        var stdout = output is null ? process.StandardOutput.ReadToEndAsync(timeout.Token) : null;
-        Task pump = stdout is null ? process.StandardOutput.BaseStream.CopyToAsync(output!, timeout.Token) : stdout;
-        var exit = process.WaitForExitAsync(timeout.Token);
+        WindowsProcessJob? job = null;
+        try { if (command.KillOnAppExit && OperatingSystem.IsWindows()) job = WindowsProcessJob.Attach(process); }
+        catch
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            throw;
+        }
+        using var processJob = job;
+        Task<string> stderr = Task.FromResult("");
+        Task<string>? stdout = null;
+        Task pump = Task.CompletedTask, exit = Task.CompletedTask;
         try
         {
+            stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+            stdout = output is null ? process.StandardOutput.ReadToEndAsync(timeout.Token) : null;
+            pump = stdout is null ? process.StandardOutput.BaseStream.CopyToAsync(output!, timeout.Token) : stdout;
+            exit = process.WaitForExitAsync(timeout.Token);
             // 单独观察消费任务，写入失败时立即终止进程，避免等待管道 EOF 死锁。
             var pending = new List<Task> { pump, stderr, exit };
             while (pending.Count > 0)

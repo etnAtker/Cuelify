@@ -97,7 +97,9 @@ public sealed class EmbeddedModelWorkflowTests
         model.SelectedEmbeddedModel = EmbeddedModelCatalog.Presets[1]; Assert.Equal(secondPath, model.Settings.ModelPath);
         await model.SaveSettingsCommand.ExecuteAsync(null);
         var reloaded = await fixture.Store.LoadAsync();
-        Assert.Equal(2, reloaded!.ModelFiles.Count); Assert.Equal(secondPath, reloaded.ModelPath);
+        Assert.Equal(2, reloaded!.ModelFiles.Keys.Count(id => EmbeddedModelCatalog.Presets.Any(m => m.Id == id)));
+        Assert.All(Cuelify.Infrastructure.Speech.CrispAsrModels.Presets, m => Assert.Contains(m.Id, reloaded.ModelFiles.Keys));
+        Assert.Equal(secondPath, reloaded.ModelPath);
         model.Settings.ModelPath = "new-path.gguf"; Assert.Empty(model.Settings.ModelSha256);
     }
 

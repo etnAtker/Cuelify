@@ -30,6 +30,42 @@ public sealed class LocalTemplateGpuFactAttribute : FactAttribute
 public sealed class LocalGpuAcceptanceTests
 {
     [LocalTemplateGpuFact]
+    public async Task SharedServerPreservesLlamaSlotsCancellationAndReuse()
+    {
+        var root = Path.GetFullPath(Environment.GetEnvironmentVariable("CUELIFY_LOCAL_ARTIFACTS")!);
+        Directory.CreateDirectory(root);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        var binary = await LlamaServerBinary.InspectAsync(Environment.GetEnvironmentVariable("CUELIFY_LOCAL_SERVER")!, timeout.Token);
+        var options = new EmbeddedModelOptions { ModelPath = Environment.GetEnvironmentVariable("CUELIFY_LOCAL_MODEL")!,
+            ServerPath = binary.Path, ModelId = Environment.GetEnvironmentVariable("CUELIFY_LOCAL_MODEL_ID") ?? EmbeddedModelCatalog.Default.Id,
+            Concurrency = 2, MaximumTokens = 512 };
+        var session = new LlamaServerSession(options, binary);
+        using var cancellation = new CancellationTokenSource();
+        var armed = false;
+        await using var engine = new LocalTranslationEngine(options, binary, session,
+            new Sink<LocalInferenceProgress>(p => { if (armed && p.CueIds.Contains("cancel") && p.GeneratedTokens >= 2) cancellation.Cancel(); }));
+        await engine.WarmupAsync(timeout.Token);
+        var pid = session.ProcessId!.Value;
+        TranslationRequest Request(string id, string text) => new PromptBuilder().Build(PromptPresets.SingleSimple,
+            new() { BatchSize = 1 }, [TranslationPromptTests.Cue(id, text)], []);
+        var request = Request("a", "Please close the window.");
+        var pair = await Task.WhenAll(engine.TranslateAsync(request, timeout.Token),
+            engine.TranslateAsync(Request("b", "The train arrives at nine."), timeout.Token));
+        Assert.All(pair, result => Assert.False(string.IsNullOrWhiteSpace(result.Content)));
+        armed = true;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token, timeout.Token);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.TranslateAsync(Request("cancel",
+            string.Join(' ', Enumerable.Repeat("The travelers waited near the old station and talked about their journey.", 50))), linked.Token));
+        Assert.True(cancellation.IsCancellationRequested); armed = false;
+        Assert.False(string.IsNullOrWhiteSpace((await engine.TranslateAsync(request, timeout.Token)).Content));
+        Assert.Equal(pid, session.ProcessId); Assert.True(engine.Evidence?.HasGpuOffload);
+        var log = session.Diagnostic; var evidence = engine.Evidence;
+        await engine.DisposeAsync(); Assert.False(ProcessExists(pid));
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "shared-llama-evidence.json"), new
+            { options.Concurrency, Evidence = evidence, SameProcess = true, CancellationObserved = true, ProcessReleased = true }, timeout.Token);
+        await AtomicFile.WriteTextAsync(Path.Combine(root, "shared-llama-server.log"), log, true, timeout.Token);
+    }
+    [LocalTemplateGpuFact]
     public async Task LlamaRejectsDamagedModelAfterStartingProcessAndReleasesIt()
     {
         var root = Path.GetFullPath(Environment.GetEnvironmentVariable("CUELIFY_LOCAL_ARTIFACTS") ?? "artifacts/model-loading/gpu");

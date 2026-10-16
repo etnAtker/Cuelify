@@ -1,6 +1,9 @@
 namespace Cuelify.Core.Media;
 
-public sealed record CommandRequest(string FileName, IReadOnlyList<string> Arguments, TimeSpan Timeout);
+public sealed record CommandRequest(string FileName, IReadOnlyList<string> Arguments, TimeSpan Timeout)
+{
+    public bool KillOnAppExit { get; init; }
+}
 public sealed record CommandResult(int ExitCode, string StandardOutput, string StandardError);
 
 public interface ICommandRunner

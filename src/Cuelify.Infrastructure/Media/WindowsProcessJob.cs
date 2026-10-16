@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace Cuelify.Infrastructure.Translation.Local;
+namespace Cuelify.Infrastructure.Media;
 
 // 关闭句柄时结束子进程；应用异常退出时由 Windows 自动回收，避免遗留本地服务。
 internal sealed class WindowsProcessJob(SafeFileHandle handle) : IDisposable

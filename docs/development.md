@@ -96,6 +96,15 @@ dotnet test tests/Cuelify.Tests/Cuelify.Tests.csproj -c Release --filter 'FullyQ
 
 ### 字幕管线实际验证
 
+CrispASR 接入的真实验证使用 CrispAsrAcceptanceTests，普通回归默认跳过。显式设置 CUELIFY_CRISP_PROGRAM、CUELIFY_CRISP_MODEL、CUELIFY_CRISP_ALIGNER、CUELIFY_CRISP_INPUT、CUELIFY_LOCAL_MODEL、CUELIFY_LOCAL_SERVER，并将 CUELIFY_LOCAL_ARTIFACTS 指向忽略目录的绝对路径。完整流程用指定媒体建立隔离项目，执行正式四步及 SRT 导出，验证单常驻 HTTP 实例和缓存恢复，不修改用户全局设置或原项目。ProductionDownloaders 用例另下载运行包并通过动态来源信息校验已有 GGUF；取消及 ResidentServerReusesModelsCancelsActiveInferenceAndRestarts 用例依赖已生成的分片，可在完整流程后单独执行。后者记录冷/热请求、相同 PID/字词、运行中取消、重启及释放。变量是媒体/运行资产路径，不是凭据。
+
+Parakeet 日语 Q8 的正式流程验证使用 `ParakeetAcceptanceTests`，普通回归默认跳过。设置 `CUELIFY_PARAKEET_PROGRAM`、`CUELIFY_PARAKEET_MODEL` 为本机 Vulkan 运行程序及 GGUF，`CUELIFY_PARAKEET_CHUNKS` 指向已有 `ChunkingResult` JSON，`CUELIFY_PARAKEET_INDICES` 为其中待测分片的逗号分隔索引，`CUELIFY_PARAKEET_ARTIFACTS` 为独立忽略目录绝对路径；可用 `CUELIFY_PARAKEET_VAD` 指定 Silero 文件，否则使用随包模型。通过 `dotnet test tests/Cuelify.Desktop.Tests/Cuelify.Desktop.Tests.csproj -c Release --filter 'FullyQualifiedName~ParakeetAcceptanceTests'` 执行。生产服务对选中的原缓存 WAV 分别建立隔离媒体，执行短分片、真实识别、程序分句和缓存复跑；不覆盖原项目，不调用翻译或云端。另验证同 PID 热请求、运行中取消、重启和进程释放。产物内原文 SRT 是各样本的局部时间，不是完整项目译文字幕。
+
+```powershell
+dotnet test tests/Cuelify.Desktop.Tests/Cuelify.Desktop.Tests.csproj -c Release --filter 'FullyQualifiedName~RealProjectStagesRecognizeTranslateResumeAndExportWithoutCloudCredentials'
+dotnet test tests/Cuelify.Desktop.Tests/Cuelify.Desktop.Tests.csproj -c Release --filter 'FullyQualifiedName~ProductionDownloadersInstall|FullyQualifiedName~RealCrispProcessCancellation'
+```
+
 普通回归覆盖提供商无关输出契约、程序/模型分句同构、阶段校验和缓存隔离、版本级联、仅本步快照、重翻冻结以及配置/旧联合结果迁移。真实测试读取显式指定的已有 ASR Words，不重新调用 ElevenLabs。
 
 ```powershell

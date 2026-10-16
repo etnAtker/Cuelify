@@ -29,7 +29,8 @@ public sealed class WordTimelineMerger
                 else
                 {
                     var existing = result[duplicate];
-                    result[duplicate] = (existing.Word with { Start = Min(existing.Word.Start, word.Start), End = Max(existing.Word.End, word.End) }, existing.ChunkIndex);
+                    result[duplicate] = (existing.Word with { Start = Min(existing.Word.Start, word.Start), End = Max(existing.Word.End, word.End),
+                        Text = word.Text.Trim().Length > existing.Word.Text.Trim().Length ? word.Text : existing.Word.Text }, existing.ChunkIndex);
                 }
             }
             previous = item.Chunk;
@@ -56,13 +57,20 @@ public sealed class WordTimelineMerger
 
     private static bool IsBoundaryDuplicate(WordToken left, WordToken right)
     {
-        if (!string.Equals(left.Text.Trim().Normalize(), right.Text.Trim().Normalize(), StringComparison.OrdinalIgnoreCase) ||
+        if (!string.Equals(BoundaryText(left.Text), BoundaryText(right.Text), StringComparison.OrdinalIgnoreCase) ||
             (left.SpeakerId is not null && right.SpeakerId is not null && left.SpeakerId != right.SpeakerId)) return false;
         var intersection = Min(left.End, right.End) - Max(left.Start, right.Start);
         var shorter = Min(left.End - left.Start, right.End - right.Start);
         return ((left.Start == left.End && right.Start == right.End && left.Start == right.Start) ||
             (intersection > TimeSpan.Zero && intersection.Ticks >= shorter.Ticks / 2)) &&
             Math.Abs((left.Start + (left.End - left.Start) / 2 - right.Start - (right.End - right.Start) / 2).TotalMilliseconds) <= 200;
+    }
+    private static string BoundaryText(string text)
+    {
+        var value = text.Trim().Normalize();
+        var end = value.Length;
+        while (end > 0 && char.IsPunctuation(value[end - 1])) end--;
+        return end == 0 ? value : value[..end];
     }
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;

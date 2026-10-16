@@ -24,9 +24,12 @@ public sealed class ProjectTaskService(IDesktopJobService jobs, ProjectStore sto
         return kind switch
         {
             TaskStage.Chunking => AtomicFile.Hash(new { settings.FfmpegPath, settings.FfprobePath, settings.VadPath,
-                settings.VadThreshold, settings.MinimumSpeechMs, settings.MinimumSilenceMs, settings.ChunkTargetSeconds,
-                settings.ChunkMaximumSeconds, settings.ChunkSearchSeconds, settings.OverlapMs, settings.MaximumUploadBytes, settings.AlwaysChunk }),
-            TaskStage.Asr => AtomicFile.Hash(new { settings.AsrModel, settings.SourceCode }),
+                settings.VadThreshold, settings.MinimumSpeechMs, settings.MinimumSilenceMs,
+                Planner = settings.RecognitionChunks(), Model = settings.RecognitionModelKey }),
+            TaskStage.Asr => AtomicFile.Hash(new { settings.SpeechProvider, settings.AsrModel, settings.SourceCode,
+                Local = settings.SpeechProvider == SpeechProvider.CrispASR ? new { settings.CrispModelId, settings.CrispProgramPath,
+                    settings.CrispProgramVersion, settings.CrispModelPath, AlignerPath = Cuelify.Infrastructure.Speech.CrispAsrModels.Describe(settings.CrispModelId).Aligner is null ? null : settings.CrispAlignerPath,
+                    settings.CrispTimeoutSeconds } : null }),
             TaskStage.Subtitles => AtomicFile.Hash(new { Pipeline = pipeline.SegmentationIdentity, settings.ZeroDurationToleranceMs,
                 OptimizeRetryRequests = pipeline.Method == SegmentationMethod.Model && settings.OptimizeRetryRequests,
                 settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle,
@@ -79,7 +82,7 @@ public sealed class ProjectTaskService(IDesktopJobService jobs, ProjectStore sto
         else if (selectedIds is not null) operation = StageOperation.Retranslate;
         var needsModel = StageExecutionPolicy.NeedsModel(kind, settings);
         ConfigurationStore.ValidateSecrets(settings, [speechKey(), translationKey(settings)]);
-        if (kind == TaskStage.Asr && string.IsNullOrWhiteSpace(speechKey())) throw new Cuelify.Infrastructure.ServiceCredentialException("ElevenLabs");
+        if (kind == TaskStage.Asr && settings.SpeechProvider == SpeechProvider.ElevenLabs && string.IsNullOrWhiteSpace(speechKey())) throw new Cuelify.Infrastructure.ServiceCredentialException("ElevenLabs");
         IReadOnlyList<SubtitleCue>? accepted = null;
         IReadOnlyList<SourceWordRange> ranges = [];
         if (kind == TaskStage.Translation && previous.ResultPath.Length > 0 && (!creating || operation == StageOperation.Retranslate))

@@ -26,6 +26,8 @@ Cuelify 使用下列第三方组件。独立许可和第三方声明全文保存
 - Avalonia 原始许可：[全文](licenses/Avalonia-LICENSE.md)，来源提交 `37fbd9655cc581ff5b1c6b1fb1be4e3118c889d0`。
 - llama.cpp 许可参考：[全文](licenses/llama.cpp-LICENSE.txt)，参考文本来源提交 `3f7c29d318e317b63f54c558bc69803963d7d88c`。运行程序不随应用发行，下载时另保存所安装 tag 的完整 LICENSE，实际构建号和包 SHA-256 记录在安装目录的 `installation.json`。
 - Silero VAD ONNX：[全文](licenses/Silero-LICENSE.txt)，来源提交 `1e261b036686cd0017d500ee96acd1c4ba572a9d`；该资源包含在源码及发行包中。
+- CrispASR：[项目](https://github.com/CrispStrobe/CrispASR)，运行包不随应用发行。下载保留整包的 LICENSE、THIRD_PARTY_NOTICES.txt 及配套 DLL，并保存安装 tag 的许可与包哈希。预置 [Qwen3-ASR-1.7B GGUF](https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF) 与 [Qwen3-ForcedAligner GGUF](https://huggingface.co/cstr/qwen3-forced-aligner-0.6b-GGUF) 为社区转换，模型卡声明 Apache-2.0；它们不随发行包提供。
+- Parakeet 日语 Q8_0：[NVIDIA NeMo 原模型](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja)，由 NVIDIA NeMo 团队提供；[cstr GGUF 转换](https://huggingface.co/cstr/parakeet-tdt-0.6b-ja-GGUF)。模型卡声明 CC-BY-4.0，使用与再分发须保留相应署名及许可要求，不能套用项目 MIT 或 Qwen 的 Apache-2.0。GGUF 不随应用发行。
 
 .NET Runtime、ONNX Runtime、SkiaSharp/HarfBuzz、ANGLE 及其他依赖的附带第三方声明按上述映射保存。NuGet 清单中的 License 字段保留上游元数据；文件名形式的值指上游许可文件。
 

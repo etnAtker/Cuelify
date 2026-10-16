@@ -21,7 +21,11 @@
       <Button Grid.Column="2" Content="保存模型" Command="{Binding SaveStepModelCommand}" Margin="8,0,0,0" />
       <Button Grid.Column="3" Content="使用管线默认" Command="{Binding UsePipelineDefaultCommand}" Margin="8,0,0,0" />
     </Grid>
-    <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" IsVisible="{Binding ShowWords}" Margin="0,0,0,4"><TextBlock Text="ElevenLabs 模型" VerticalAlignment="Center" Margin="0,0,8,0" /><TextBox Grid.Column="1" Text="{Binding SpeechModel}" AutomationProperties.Name="识别模型" /><Button Grid.Column="2" Content="保存模型" Command="{Binding SaveSpeechModelCommand}" Margin="8,0,0,0" /></Grid>
+    <StackPanel Grid.Row="3" IsVisible="{Binding ShowWords}" Margin="0,0,0,4" Spacing="6">
+      <Grid ColumnDefinitions="Auto,*,Auto"><TextBlock Text="识别引擎" VerticalAlignment="Center" Margin="0,0,8,0" /><ComboBox Grid.Column="1" ItemsSource="{Binding SpeechProviders}" SelectedIndex="{Binding SpeechProviderIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="识别引擎" /><Button Grid.Column="2" Content="保存选择" Command="{Binding SaveSpeechModelCommand}" Margin="8,0,0,0" /></Grid>
+      <TextBox Text="{Binding SpeechModel}" IsVisible="{Binding !IsCrispSpeech}" AutomationProperties.Name="ElevenLabs 识别模型" />
+      <ComboBox ItemsSource="{Binding CrispModels}" SelectedItem="{Binding SelectedCrispModel}" IsVisible="{Binding IsCrispSpeech}" HorizontalAlignment="Stretch" AutomationProperties.Name="CrispASR 识别模型" />
+    </StackPanel>
     <StackPanel Grid.Row="4" Spacing="4" Margin="0,0,0,4">
       <TextBlock Text="{Binding AuditWarning}" IsVisible="{Binding HasAuditWarning}" Classes="error" FontSize="11" TextWrapping="Wrap" />
       <views:ProgressStatusView DataContext="{Binding LoadingProgress}" />

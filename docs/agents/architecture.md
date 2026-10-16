@@ -20,7 +20,7 @@ Core 定义领域模型、接口和纯逻辑，不引用 Avalonia 或 Infrastruc
 | `Core/Subtitles` | `CueBuilder`、`SrtSerializer`：分句、源文/严格译文序列化 |
 | `Core/Translation` | `SubtitlePipelineProfile`、`PipelinePromptBuilder`、`PipelineDisplay`、`PromptBuilder`、`AlignmentValidator`：管线、词范围、显示与输出协议 |
 | `Infrastructure/Media` | `ProcessCommandRunner`、`FfmpegAudioProcessor`：文本/二进制管道、音频准备和片段导出 |
-| `Infrastructure/Speech` | Silero ONNX、ElevenLabs 客户端和词响应解析 |
+| `Infrastructure/Speech` | Silero ONNX、ElevenLabs/CrispASR 客户端和词响应解析，共用 IAsrClient / AsrTranscript / WordToken |
 | `Infrastructure/Transcription` | `ChunkingPipeline`：PCM/VAD/分片与实际 WAV 校验；`TranscriptionPipeline`：独立消费分片、识别缓存、分片并发与原始词/cue |
 | `Infrastructure/Translation` | 云端 transport/provider、`SubtitlePipelineOrchestrator`、`TranslationOrchestrator`：阶段缓存与补译 |
 | `Infrastructure/Translation/Local` | 预置模型目录、动态官方下载与校验、Vulkan 运行时、GPU 证据、采样与推理 |
@@ -38,11 +38,19 @@ Core 定义领域模型、接口和纯逻辑，不引用 Avalonia 或 Infrastruc
 开始处理 → 输入指纹/作业锁 → 音频准备或缓存
          → 16 kHz 单声道 PCM → Silero VAD 或缓存
          → 静音优先分片 → 检查实际 WAV 大小
-         → ElevenLabs 分片识别或缓存
+         → ElevenLabs 或 CrispASR 分片识别或缓存
          → 全局词时间/边界去重 → 原始词结果
 ```
 
 添加媒体只调用 Probe，不开始 VAD、ASR 或翻译。项目执行由 ProjectTaskService 按 TaskStagePlan 调用 DesktopJobService：ChunkingPipeline 生成持久化 ChunkingResult，TranscriptionPipeline.TranscribePreparedAsync 独立消费它。ASR 重试不加载 VAD、不再次导出有效 WAV，也不要求原媒体仍存在。旧 RunAsync 组合接口保留兼容；VAD 签名包含模型哈希及参数，API Key 不参与缓存身份。
+
+CrispASR 沿用此流程。CrispAsrModels 描述各预设的下载来源、后端、对齐需求、语言和分片默认值；RecognitionChunks 读取按模型 ID 保存的 AsrChunkProfiles，覆盖共用 VAD/上传参数，执行模型片长上限检查。Qwen 默认 30/30 秒、搜索 5 秒，Parakeet 日语默认 10/12 秒、搜索 2.5 秒；强制重叠默认 250ms。CrispAsrClient 通过单个常驻 server 的 /v1/audio/transcriptions 提交 WAV，使用 verbose_json、strict_pipeline 和 require_word_timestamps，内部 chunk_seconds=0。Qwen 启动 qwen3 后端和 ForcedAligner；Parakeet 启动 parakeet 后端，无外部对齐模型。健康检查核对实际所选后端。解析 words 的十进制秒为 TimeSpan，保留原文、标点及相邻词重叠，SpeakerId 为 null；不消费生成 tokens、不插值。运行日志与原始 JSON 保存在识别版本 Raw 下。Qwen 原 HTTP 缓存身份保持；Parakeet 使用独立身份和缓存空间，仅包含实际使用的程序/DLL、模型文件版本、语言与推理参数，不依赖无关 aligner。WordTimelineMerger 完成跨片边界去重后，才将词时间轴交给 CueBuilder 分句；后者不再按时间重叠合并完整句子。
+
+识别模型文件复用 ModelFiles，按模型/aligner ID 保存，不共用一个活动模型路径；工作台取所选 ID 对应的全局资产。分片快照只保存当前模型 ID 和实际 ChunkPlannerOptions，识别快照只保存当前后端需要的文件；继续/重试不刷新为全局新资产。旧单模型字段仅在读取时承接到 Qwen 文件及原有效分片参数，不建立旧算法分支，配置/task schema 保持 6/3。
+
+LocalInference/LocalServerSession 从原 llama.cpp 会话提取，二者共用进程启动工具、Windows Job Object、模型只读句柄、HTTP 传输、有界日志、启动串行锁、就绪等待、启动超时与停止/释放。后端分别提供启动参数、地址发现、环境清理、健康/能力检查和业务协议；LlamaServerSession 只保留提示词/容量/流式生成及 Vulkan layer offload 验证，CrispAsrClient 保留 multipart、字词校验与 Vulkan 选择验证。CrispASR 不报告 port=0 的实际端口，适配器选取临时回环端口，冲突明确失败；使用仅存于会话的随机认证值并检查认证接口，不接受占用端口的外部服务。清除继承的 CrispASR 参数覆盖，worker 固定 1。DesktopJobService 在识别阶段作用域持有客户端，分片共享已加载 ASR/对齐上下文；缓存全命中时不启动；阶段结束或取消释放，进入识别前释放旧翻译模型。推理超时/取消停止服务，重试时可重新启动；不创建多进程池。
+
+运行包安装共用 LlamaPackageService 的 RuntimePackageSource、续传、安全解压和校验，只新增 CrispASR 来源；模型目录沿用 EmbeddedModel/EmbeddedModelFile 与 ModelDownloadService。WindowsProcessJob 移到 Media，由命令执行器和 llama-server 会话共用。配置/task schema 保持 6/3，新 ASR 字段默认 ElevenLabs，不新增迁移机制。
 
 流水线对输入持有只读共享文件句柄，并用完整路径、长度、修改时间、内容 SHA-256 和准备版本建立指纹。音频缓存校验大小与哈希；VAD、分片和 ASR 参数参与各自缓存校验，成功分片单独保存。实际上传过大时有限缩短分片并重新导出，不重复上传同一过大文件。
 
@@ -80,7 +88,7 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 - 批量模板的批次受模板中条数与字符预算限制，单条模板固定请求一条。固定波次并发，前文取该波次开始时的稳定快照，避免完成顺序改变上下文和缓存身份。
 - `PromptProfile.BatchTranslation` 是单条/批量模式的唯一来源，输出协议由其推导；`ITranslationEngine` 不再声明输出格式。兼容 API、DeepSeek 与 `LocalTranslationEngine` 都可返回纯文本或 JSON，由编排器按模板交给统一校验器。本地并发默认 2、线上默认 4，范围均为 1～8，请求粒度与模板一致。本地复用 llama-server，经流式 completion 检查 EOS、输出长度、取消和超时。
 - `DesktopJobService` 按运行配置及模型/运行包文件版本复用服务；文件版本只读取完整路径、大小及修改时间。同版本且 `/health` 可用时复用引擎，冷启动检查运行包能力、Vulkan 设备与运行包内容哈希。模型只持有读取句柄，不计算内容哈希或解析 GGUF；加载错误由 llama.cpp 报告并脱敏记录。在需要模型的步骤执行前检查本地就绪。运行配置与文件版本进入翻译缓存，协议为 `local-pipeline-completion-v4`；保留旧缓存但不混用旧身份。
-- `LlamaServerSession` 用 `ProcessCommandRunner.CreateStartInfo` 创建无窗口进程，清除继承的 llama.cpp 参数覆盖；只监听 127.0.0.1，通过 `--port 0` 分配端口，关闭 Web UI 和浏览器跨域访问。指定 Vulkan 设备、GPU 卸载层数、slot 数及总上下文长度；禁用自动容量调整和共享 KV 池，核对 `/props` 的每 slot 上下文与容量。GPU 证据仅来自本次进程的模型加载日志，必须具备选定 Vulkan 设备、GPU 模型缓冲及非零层卸载。
+- `LlamaServerSession` 组合共享 `LocalServerSession` 创建无窗口进程，清除继承的 llama.cpp 参数覆盖；只监听 127.0.0.1，通过 `--port 0` 分配端口，关闭 Web UI 和浏览器跨域访问。指定 Vulkan 设备、GPU 卸载层数、slot 数及总上下文长度；禁用自动容量调整和共享 KV 池，核对 `/props` 的每 slot 上下文与容量。GPU 证据仅来自本次进程的模型加载日志，必须具备选定 Vulkan 设备、GPU 模型缓冲及非零层卸载。
 - `PromptBuilder` 统一渲染前文（原文及已有译文）、后文（仅原文）与当前字幕，JSON 保留可读中文；默认前文 5 条、后文 2 条，共享字符预算。`TranslationRequest.PromptContext` 保留模板与参考条目，`EmbeddedPromptBudget.PrepareAsync` 经服务端 `/apply-template` 与 `/tokenize` 使用实际 tokenizer 逐条移除较远参考内容，不截断当前字幕或指令；参考全部移除仍超限时抛出 `PromptCapacityException`；编排器递归拆分批次，直到可执行或单条仍超限并明确失败，不截断/丢弃当前字幕。本地请求预览经同一裁剪和 chat template 返回实际提示词及 token 数；`/completion` 接收这份最终提示词，保证预算和预览与生成一致。
 - 成功译文校验后持久化，每批结束发布 `TranslationProgress` 中的有效 cue 和失败 ID。桌面合并交错通知，不让晚到快照清掉已显示的成功译文。
 - `AlignmentValidator` 统一校验非空文本、允许的控制字符、纯文本/JSON 协议和 ID 对齐；不比较原译文是否相同，也不依赖源目标语言相同的豁免。服务响应、成功缓存和定向重翻恢复旧结果使用同一内容校验，缓存身份及 schema 保持不变，规则决定见 D019。
@@ -122,7 +130,7 @@ ChunkingPipeline 将媒体/PCM 哈希、FFmpeg PCM 输出、Silero 已分析字�
 
 ProjectWorkspaceViewModel 管理实际步骤、每步预览版本、内容与直接执行的步骤按钮。MediaSettings 取媒体快照并合并当前模型注册与资产；ForStep 按批量冻结模型→媒体步骤覆盖→管线默认模型解析。执行时捕获完整配置；继续/失败重试始终沿用原版本配置与直接上游，重新执行创建新版本。新媒体捕获已保存的全局默认设置；项目 DefaultSettings 仅用于兼容缺少选项的历史媒体，不再编辑或用于导入。模型准备发生在需要模型的步骤内，准备失败写入该版本失败状态。
 
-ModelProfile 只捕获服务、推理与资产参数，排除管线、媒体选项及密钥。Models 以稳定模型 ID 保存配置档案；PipelineModelDefaults 支持内置与自定义管线的分句/结果默认模型。媒体 ModelOverrides 按 TaskStage 独立覆盖。ASR 步骤可独立设置现有 ElevenLabs 模型。采样覆盖属于管线；Index 本地默认 greedy，Hy 保留现有采样，llama-server 使用 Jinja 与 enable_thinking=false。
+ModelProfile 只捕获服务、推理与资产参数，排除管线、媒体选项及密钥。Models 以稳定模型 ID 保存配置档案；PipelineModelDefaults 支持内置与自定义管线的分句/结果默认模型。媒体 ModelOverrides 按 TaskStage 独立覆盖。ASR 步骤可独立保存 ElevenLabs/CrispASR 引擎及识别模型，资产路径由已保存设置提供，继续与重试保留版本快照。采样覆盖属于管线；Index 本地默认 greedy，Hy 保留现有采样，llama-server 使用 Jinja 与 enable_thinking=false。
 
 `MainWindowViewModel.Inference` 投影当前引擎的并发数和线上可空的输出 token 数，配置继续分别存储 `LocalConcurrency`/`TranslationConcurrency`、`LocalMaximumTokens`/`MaximumTokens`，仍复用原并发与默认输出字段；阶段采样覆盖另归管线；模型上下文容量减少时缩小超过半容量的本地输出值。准备流程通过 `LocalPreparationProgress` 从服务工厂、实际 llama-server 启动会话及测试请求上报阶段，时间戳用于阶段日志；UI dispatcher 排空当前通知后才移交识别或最终测试状态。阶段包括运行程序检查、进程启动、模型加载、服务检查、就绪及复用服务，不再包含模型校验。下载完整性校验只在下载流程执行。
 

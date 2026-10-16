@@ -89,7 +89,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     public SelectionModel<string> LogSelection { get; } = new() { SingleSelect = false };
     public bool CanCopyLogs => LogSelection.Count > 0;
     public bool HasLogs => Log.Count > 0;
-    public string[] ProviderNames { get; } = ["OpenAI 兼容服务", "DeepSeek", "本地模型推理"];
+    public string[] ProviderNames { get; } = ["OpenAI 兼容服务", "DeepSeek", "llama.cpp"];
     public string[] SourceLanguageNames => SpeechLanguages.Names;
     public string DefaultSourceLanguage
     {
@@ -142,15 +142,16 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     {
         get { var profile = TaskPipeline ?? _savedSettings.GetPipeline(); return profile.Name; }
     }
-    public string TaskServiceSummary => TaskProviderIndex == (int)TranslationProvider.Local ? $"本地模型推理 · {EmbeddedModelCatalog.Get(_savedSettings.LocalOptions().ModelId).Name}" : $"{ProviderNames[Math.Clamp(TaskProviderIndex, 0, 2)]} · {_savedSettings.CloudModel}";
+    public string TaskServiceSummary => TaskProviderIndex == (int)TranslationProvider.Local ? $"llama.cpp · {EmbeddedModelCatalog.Get(_savedSettings.LocalOptions().ModelId).Name}" : $"{ProviderNames[Math.Clamp(TaskProviderIndex, 0, 2)]} · {_savedSettings.CloudModel}";
     public string SettingsHint => IsBusy ? "任务正在进行，相关设置暂时无法修改。" : HasUnsavedSettings || HasPromptEdits ? "有未保存的修改。保存后用于新的处理。" : "已保存的设置用于新的处理。";
 
-    public MainWindowViewModel(IDesktopJobService jobs, ConfigurationStore store, IWindowDialogs dialogs, CredentialStore? credentials = null, IModelDownloadService? downloads = null, ILlamaPackageService? packages = null)
+    public MainWindowViewModel(IDesktopJobService jobs, ConfigurationStore store, IWindowDialogs dialogs, CredentialStore? credentials = null, IModelDownloadService? downloads = null, ILlamaPackageService? packages = null, ILlamaPackageService? crispPackages = null)
     {
         _jobs = jobs; _store = store; _dialogs = dialogs; _exporter = new(dialogs); _credentials = credentials ?? new CredentialStore(store.Root);
         InitializeProjects();
         Settings = store.CreateDefaults(); InitializeModelDownloads(downloads);
         InitializeLlamaPackages(packages);
+        InitializeCrispPackages(crispPackages);
         LoadCredentials();
         Settings.PropertyChanged += SettingsChanged;
         CueSelection.Source = Rows;
@@ -183,6 +184,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
         if (args.PropertyName == nameof(AppSettings.ReduceMotion)) Activity.ReduceMotion = Settings.ReduceMotion;
         ModelSettingsChanged(args);
         LlamaSettingsChanged(args.PropertyName);
+        SpeechSettingsChanged(args);
         if (args.PropertyName == nameof(AppSettings.SourceLanguage) || _loadingSettings) OnPropertyChanged(nameof(DefaultSourceLanguage));
         if (args.PropertyName == nameof(AppSettings.Provider))
         {
@@ -233,6 +235,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
         ChooseMediaCommand.NotifyCanExecuteChanged(); ChooseModelCommand.NotifyCanExecuteChanged(); SaveSettingsCommand.NotifyCanExecuteChanged(); TestEngineCommand.NotifyCanExecuteChanged(); RefreshPromptCommands();
         DownloadModelCommand.NotifyCanExecuteChanged();
         DownloadLlamaCommand.NotifyCanExecuteChanged(); ChooseLlamaServerCommand.NotifyCanExecuteChanged();
+        RefreshSpeechCommands();
         CopyPromptVariableCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanAcceptDrop)); OnPropertyChanged(nameof(CanGoToOptions)); OnPropertyChanged(nameof(CanGoToResults)); OnPropertyChanged(nameof(CanStartNew));
         OnPropertyChanged(nameof(CanResume));
@@ -270,7 +273,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     [RelayCommand(CanExecute = nameof(CanNext))]
     private Task NextStepAsync() => ExecuteAsync(async token =>
     {
-        if (!IsUnlocked || !string.IsNullOrEmpty(SpeechCredentialHint)) throw new ServiceCredentialException("ElevenLabs");
+        if (!string.IsNullOrEmpty(SpeechCredentialHint)) throw new ServiceCredentialException("ElevenLabs");
         await PrepareAsync("正在检查媒体…", async _ =>
         {
             var media = await _jobs.ProbeAsync(InputPath, _savedSettings, token);
@@ -479,7 +482,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     private string Sanitize(string value)
     { foreach (var key in Secrets.Where(key => !string.IsNullOrWhiteSpace(key))) value = value.Replace(key, "[凭据已隐藏]", StringComparison.Ordinal); return value; }
     private void Post(CancellationToken token, Action action) => Dispatcher.UIThread.Post(() => { if (IsBusy && _cancellation?.Token == token && !token.IsCancellationRequested) action(); });
-    private static string Stage(string stage) => stage switch
+    private static string Stage(string stage) => stage == "AsrLocalRunning" ? "正在本机识别与对齐" : stage switch
     { "SourceChecking" => "校验媒体文件", "AudioChecking" => "校验音频", "AudioPreparing" => "提取音频", "VadAnalyzing" => "分析语音", "ChunkPlanning" => "导出分片", "AsrUploading" => "上传识别音频", "AsrWaiting" => "等待识别结果", "AsrValidating" => "校验识别结果", "Transcribing" => "识别中", "RetryWaiting" => "等待重试", "BuildingCues" => "整理字幕", "Segmenting" => "语义分句中", "CuesReady" => "分句完成", "Exporting" => "保存识别结果", "Translating" => "翻译中", "TargetedRetry" => "重新翻译中", "Completed" => "处理完成", "PartialFailure" => "部分字幕未完成", "Cancelled" => "已取消", "Failed" => "处理未完成", _ => stage.StartsWith("Transcribing ", StringComparison.Ordinal) ? "识别中 " + stage[13..] : stage == "开始处理" ? "正在开始处理…" : "处理中" };
     public async ValueTask DisposeAsync()
     {
@@ -495,6 +498,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
         await _jobs.DisposeAsync(); _credentials.Dispose(); LoadCredentials(); _credentialCancellation.Dispose();
         _modelHttp?.Dispose();
         _llamaHttp?.Dispose();
+        _crispHttp?.Dispose();
         Settings.PropertyChanged -= SettingsChanged;
     }
 }
