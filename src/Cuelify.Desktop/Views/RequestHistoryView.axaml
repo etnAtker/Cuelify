@@ -23,7 +23,7 @@
           <TabItem Header="实际请求"><TextBox Text="{Binding RequestDisplay, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="实际请求正文" /></TabItem>
           <TabItem Header="原始返回"><TextBox Text="{Binding ResponseDisplay, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="原始正常返回" /></TabItem>
           <TabItem Header="生成文本"><TextBox Text="{Binding ContentText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="提取的生成文本" /></TabItem>
-          <TabItem Header="合并结果"><TextBox Text="{Binding CandidateText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="程序合并候选" /></TabItem>
+          <TabItem Header="程序处理结果"><TextBox Text="{Binding CandidateText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="程序处理结果" /></TabItem>
           <TabItem Header="验收与准备"><TextBox Text="{Binding ValidationText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="校验与提示词准备" /></TabItem>
         </TabControl>
       </Grid>

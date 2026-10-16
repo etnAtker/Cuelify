@@ -66,7 +66,7 @@ public partial class AppSettings : ObservableObject
     public Dictionary<string, ModelProfile> Models { get; set; } = [];
     public Dictionary<string, Dictionary<Cuelify.Core.Projects.TaskStage, string>> PipelineModelDefaults { get; set; } = [];
     public Dictionary<Cuelify.Core.Projects.TaskStage, string> ExecutionModels { get; set; } = [];
-    public string DefaultPipelineId { get; set; } = SubtitlePipelinePresets.TwoStage.Id;
+    public string DefaultPipelineId { get; set; } = SubtitlePipelinePresets.Direct.Id;
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<SubtitlePipelineProfile> AllPipelines => SubtitlePipelinePresets.All.Concat(PipelineLibrary.Values);
     public string? TaskPipelineId { get; set; }
@@ -84,8 +84,7 @@ public partial class AppSettings : ObservableObject
         ?? throw new ArgumentException("关联的字幕管线不存在，请重新选择。");
     public SubtitlePipelineProfile GetPipeline()
     {
-        if (TaskPipelineId is { } task) return FindPipeline(task);
-        return FindPipeline(DefaultPipelineId);
+        return FindPipeline(TaskPipelineId ?? DefaultPipelineId);
     }
     public PromptProfile GetProfile() => GetPipeline().EffectiveTranslation;
     public void SetDefaultPipeline(string id)
@@ -108,7 +107,7 @@ public partial class AppSettings : ObservableObject
     {
         if (!PipelineLibrary.ContainsKey(id)) throw new ArgumentException("只能删除自定义管线。");
         PipelineModelDefaults.Remove(id);
-        if (DefaultPipelineId == id) DefaultPipelineId = SubtitlePipelinePresets.TwoStage.Id;
+        if (DefaultPipelineId == id) DefaultPipelineId = SubtitlePipelinePresets.Direct.Id;
         if (TaskPipelineId == id) TaskPipelineId = null;
         PipelineLibrary.Remove(id);
         OnPropertyChanged(nameof(PipelineLibrary)); OnPropertyChanged(nameof(DefaultPipelineId));

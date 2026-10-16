@@ -24,6 +24,7 @@ public sealed class StageProgressTests
     public void OldSnapshotsAreRecognizedWithoutChangingTheirStoredMetadata()
     {
         using var fixture = new Fixture(); var settings = fixture.Store.CreateDefaults();
+        settings.TaskPipelineId = SubtitlePipelinePresets.TwoStage.Id;
         var snapshot = JsonSerializer.SerializeToNode(StageSettingsSnapshot.Capture(TaskStage.Subtitles, settings))!.AsObject();
         var id = snapshot["TaskPipelineId"]!.GetValue<string>();
         snapshot["PipelineLibrary"]![id]!.AsObject().Remove("SegmentationFormat");

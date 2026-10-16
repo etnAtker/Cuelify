@@ -41,6 +41,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
         Directory.CreateDirectory(directory);
         await using var jobLock = new FileStream(Path.Combine(directory, "translation.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var translations = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var preserved = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         var failures = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var evidence = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var origins = new ConcurrentDictionary<string, GenerationAuditReference>(StringComparer.Ordinal);
@@ -57,7 +58,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                 foreach (var id in ids ?? []) running.Add(id);
                 progress?.Report(new(stage, ids ?? [])
                 {
-                    Cues = includeCues ? cues.Select(c => c with { TranslatedText = translations.GetValueOrDefault(c.Id) }).ToArray() : null,
+                    Cues = includeCues ? DisplayCues() : null,
                     FailedIds = includeCues ? failures.Keys.Where(id => !translations.ContainsKey(id) && !running.Contains(id)).ToArray() : null,
                     WorkProgress = new(scope.Count(translations.ContainsKey), scope.Count,
                         scope.Count(id => running.Contains(id) && !translations.ContainsKey(id)),
@@ -80,7 +81,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                 foreach (var cue in previous.Cues.Where(cue => !forceCueIds.Contains(cue.Id)))
                 {
                     if (Valid(cue.TranslatedText))
-                    { translations[cue.Id] = cue.TranslatedText!; hits++; }
+                    { translations[cue.Id] = cue.TranslatedText!; preserved[cue.Id] = 0; hits++; }
                     else failures[cue.Id] = "原有译文未完成，本次未选中重翻";
                 }
                 // 失效所有请求版本中的选中 ID，防止重翻失败/取消后恢复到旧成功值。
@@ -102,7 +103,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                 await Task.WhenAll(batches.Skip(offset).Take(settings.Concurrency).Select(batch => ProcessAndReport(batch, snapshot)));
                 await Status("Translating", cancellationToken);
             }
-            var result = new TranslationResult(cues.Select(cue => cue with { TranslatedText = translations.GetValueOrDefault(cue.Id) }).ToArray(),
+            var result = new TranslationResult(DisplayCues(),
                 cues.Where(cue => !translations.ContainsKey(cue.Id)).Select(cue => cue.Id).ToArray(), calls, hits)
             { FailureReasons = failures.Where(item => !translations.ContainsKey(item.Key)).ToDictionary(item => item.Key, item => item.Value) };
             await AtomicFile.WriteJsonAsync(Path.Combine(directory, "result.json"), result, CancellationToken.None);
@@ -123,6 +124,11 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
             snapshot.Skip(indices[batch[^1].Id] + 1).Take(settings.FollowingContextCues).Select(cue => cue with { TranslatedText = null }).ToArray();
         string RequestPath(TranslationRequest request) => Path.Combine(directory, "batch-" + AtomicFile.Hash(new { request.Cues, request.Messages, request.Parameters, request.OutputContract }) + ".json");
         bool Forced(string id) => forceCueIds?.Contains(id) == true;
+        string Layout(string text) => profile.LineCharacters is { } width ? PipelineDisplay.Wrap(text, width) : text;
+        IReadOnlyList<SubtitleCue> DisplayCues() => cues.Select(c => c with
+        { TranslatedText = translations.TryGetValue(c.Id, out var text) ? preserved.ContainsKey(c.Id) ? text : Layout(text) : null }).ToArray();
+        string Candidate(IReadOnlyDictionary<string, string> values) => System.Text.Json.JsonSerializer.Serialize(
+            values.ToDictionary(item => item.Key, item => Layout(item.Value)));
 
         async Task ProcessAndReport(IReadOnlyList<SubtitleCue> batch, IReadOnlyList<SubtitleCue> snapshot)
         {
@@ -146,12 +152,12 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
             if (accepted.Count > 0 && audit is not null) await audit.CacheAsync(engine, request, Path.GetFileName(path),
                 File.Exists(path) ? path : Path.Combine(fallbackCacheRoot ?? directory, identity, Path.GetFileName(path)),
                 System.Text.Json.JsonSerializer.Serialize(accepted), accepted.Keys.ToArray(),
-                origins: accepted.Keys.Where(origins.ContainsKey).Select(id => origins[id]).Distinct().ToArray());
+                origins: accepted.Keys.Where(origins.ContainsKey).Select(id => origins[id]).Distinct().ToArray(), candidate: Candidate(accepted));
             Interlocked.Add(ref hits, accepted.Count);
             if (forceCueIds is null && seed is not null)
             {
                 foreach (var cue in batch.Where(c => !accepted.ContainsKey(c.Id) && Valid(seed[c.Id].TranslatedText)))
-                { accepted[cue.Id] = seed[cue.Id].TranslatedText!; translations[cue.Id] = seed[cue.Id].TranslatedText!; }
+                { accepted[cue.Id] = seed[cue.Id].TranslatedText!; translations[cue.Id] = seed[cue.Id].TranslatedText!; preserved[cue.Id] = 0; }
                 if (accepted.Count > 0) await AtomicFile.WriteJsonAsync(path, Cached(accepted), CancellationToken.None);
             }
             if (accepted.Count == batch.Count) return;
@@ -172,7 +178,8 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                         throw;
                     }
                     if (response.Audit is not null) await response.Audit.ValidationAsync(aligned.FailedIds.Count == 0 ? "已接受" : "部分接受",
-                        aligned.FailedIds.Count == 0 ? "译文和 ID 均通过校验。" : "缺失或无效字幕将单独补翻。", acceptedIds: aligned.Translations.Keys.ToArray());
+                        aligned.FailedIds.Count == 0 ? "译文和 ID 均通过校验；排版结果见程序候选。" : "缺失或无效字幕将单独补翻。",
+                        candidate: Candidate(aligned.Translations), acceptedIds: aligned.Translations.Keys.ToArray());
                     foreach (var id in aligned.Translations.Keys)
                         if (response.Audit is not null && audit is not null) origins[id] = new(audit.DirectoryPath, response.Audit.Id);
                     foreach (var item in aligned.Translations) { accepted[item.Key] = item.Value; translations[item.Key] = item.Value; }
@@ -230,7 +237,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                     if (audit is not null) await audit.CacheAsync(engine, request, Path.GetFileName(path),
                         File.Exists(path) ? path : Path.Combine(fallbackCacheRoot ?? directory, identity, Path.GetFileName(path)),
                         System.Text.Json.JsonSerializer.Serialize(cache), [cue.Id],
-                        origins: origins.TryGetValue(cue.Id, out var origin) ? [origin] : []);
+                        origins: origins.TryGetValue(cue.Id, out var origin) ? [origin] : [], candidate: Candidate(cache));
                     translations[cue.Id] = text; Interlocked.Increment(ref hits); return;
                 }
             }
@@ -250,7 +257,8 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                     var aligned = Parse(response.Content, [cue]);
                     if (aligned.Translations.TryGetValue(cue.Id, out var text))
                     {
-                        if (response.Audit is not null) await response.Audit.ValidationAsync("已接受", "译文和 ID 均通过校验。", acceptedIds: [cue.Id]);
+                        if (response.Audit is not null) await response.Audit.ValidationAsync("已接受", "译文和 ID 均通过校验；排版结果见程序候选。",
+                            candidate: Candidate(aligned.Translations), acceptedIds: [cue.Id]);
                         evidence[cue.Id] = response.Audit?.Id ?? "";
                         if (response.Audit is not null && audit is not null) origins[cue.Id] = new(audit.DirectoryPath, response.Audit.Id);
                         await AtomicFile.WriteJsonAsync(path, Cached(new Dictionary<string, string> { [cue.Id] = text }), CancellationToken.None);

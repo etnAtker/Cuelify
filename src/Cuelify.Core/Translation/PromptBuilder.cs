@@ -64,6 +64,7 @@ public sealed class PromptBuilder
     {
         profile.Parameters.Validate();
         if (profile.MaximumTextCharacters is <= 0) throw new ArgumentException("译文长度限制无效。");
+        if (profile.LineCharacters is < 5 or > 80) throw new ArgumentException("每行字数应为 5～80。");
         if (profile.ReadingCharactersPerSecond is { } speed && (!double.IsFinite(speed) || speed <= 0)) throw new ArgumentException("阅读速度目标无效。");
         if (string.IsNullOrWhiteSpace(profile.Name) || string.IsNullOrWhiteSpace(profile.UserTemplate) ||
             profile.SystemTemplate is null || string.IsNullOrWhiteSpace(profile.Id) || profile.Description is null) throw new ArgumentException("提示词模板无效。");

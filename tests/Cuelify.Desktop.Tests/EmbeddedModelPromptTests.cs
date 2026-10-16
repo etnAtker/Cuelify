@@ -16,18 +16,18 @@ namespace Cuelify.Desktop.Tests;
 
 public sealed class EmbeddedModelPromptTests
 {
-    private static SubtitlePipelineProfile Custom(string name = "我的管线") => SubtitlePipelinePresets.Direct with { Id = Guid.NewGuid().ToString("N"), Name = name };
+    private static SubtitlePipelineProfile Custom(string name = "我的管线") => SubtitlePipelinePresets.Direct with { Id = Guid.NewGuid().ToString("N"), Name = name, Translation = PromptPresets.SingleSimple };
 
     [Fact]
     public void LibraryHasTwoBuiltInsAndModelsDoNotSelectPipelines()
     {
         var settings = new AppSettings();
         Assert.Equal(2, settings.AllPipelines.Count()); Assert.Empty(settings.PipelineLibrary);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage, settings.GetPipeline());
+        Assert.Equal(SubtitlePipelinePresets.Direct, settings.GetPipeline());
         settings.Provider = TranslationProvider.Local;
-        Assert.Equal(SubtitlePipelinePresets.TwoStage, settings.GetPipeline());
+        Assert.Equal(SubtitlePipelinePresets.Direct, settings.GetPipeline());
         settings.LocalModelId = EmbeddedModelCatalog.Presets[1].Id;
-        Assert.Equal(SubtitlePipelinePresets.TwoStage, settings.GetPipeline());
+        Assert.Equal(SubtitlePipelinePresets.Direct, settings.GetPipeline());
         Assert.Throws<ArgumentException>(() => settings.SavePipeline(SubtitlePipelinePresets.TwoStage with { Name = "覆盖内置" }));
     }
 
@@ -76,7 +76,7 @@ public sealed class EmbeddedModelPromptTests
         Assert.Equal(other, settings.GetPipeline());
         settings.Provider = TranslationProvider.DeepSeek; Assert.Equal(other.Id, settings.GetPipeline().Id);
         settings.Provider = TranslationProvider.Local; Assert.Equal(other.Id, settings.GetPipeline().Id);
-        settings.DeletePipeline(other.Id); Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, settings.DefaultPipelineId);
+        settings.DeletePipeline(other.Id); Assert.Equal(SubtitlePipelinePresets.Direct.Id, settings.DefaultPipelineId);
         Assert.Throws<ArgumentException>(() => settings.DeletePipeline(SubtitlePipelinePresets.TwoStage.Id));
     }
 
@@ -110,7 +110,7 @@ public sealed class EmbeddedModelPromptTests
         await model.InitializeCommand.ExecuteAsync(null);
         model.CopyPromptCommand.Execute(null); Assert.True(model.CanEditPrompt); Assert.True(model.HasPromptEdits);
         await model.SavePromptCommand.ExecuteAsync(null); Assert.Empty(model.Error); Assert.Single(model.Settings.PipelineLibrary);
-        var copyId = model.SelectedPipeline!.Id; Assert.NotEqual(SubtitlePipelinePresets.TwoStage.Id, copyId);
+        var copyId = model.SelectedPipeline!.Id; Assert.NotEqual(SubtitlePipelinePresets.Direct.Id, copyId);
         model.NewPromptCommand.Execute(null); Assert.NotEmpty(model.PromptValidationError);
         model.ProfileName = "空白新建"; model.UserTemplate = "译成中文 {source_text}";
         await model.SavePromptCommand.ExecuteAsync(null); Assert.Empty(model.Error); Assert.Equal(2, model.Settings.PipelineLibrary.Count);
@@ -129,7 +129,7 @@ public sealed class EmbeddedModelPromptTests
         fixture.Dialogs.SwitchChoice = PromptSwitchChoice.Save;
         model.SelectedPipeline = SubtitlePipelinePresets.Direct; await model.PromptSwitchTask;
         Assert.Empty(model.Error); Assert.Equal(SubtitlePipelinePresets.Direct.Id, model.SelectedPipeline.Id); Assert.Equal("待保存", model.Settings.FindPipeline(copyId).Name);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, model.DefaultPipeline!.Id);
+        Assert.Equal(SubtitlePipelinePresets.Direct.Id, model.DefaultPipeline!.Id);
         model.CopyPromptCommand.Execute(null); var discarded = model.SelectedPipeline!.Id;
         fixture.Dialogs.SwitchChoice = PromptSwitchChoice.Discard;
         model.SelectedPipeline = SubtitlePipelinePresets.TwoStage; await model.PromptSwitchTask;
@@ -148,7 +148,7 @@ public sealed class EmbeddedModelPromptTests
         fixture.Dialogs.Confirm = false; await model.DeletePromptCommand.ExecuteAsync(null);
         Assert.Equal(id, model.SelectedPipeline.Id); Assert.True(model.HasPromptEdits);
         fixture.Dialogs.Confirm = true; await model.DeletePromptCommand.ExecuteAsync(null);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage, model.SelectedPipeline); Assert.False(model.HasPromptEdits);
+        Assert.Equal(SubtitlePipelinePresets.Direct, model.SelectedPipeline); Assert.False(model.HasPromptEdits);
         Assert.DoesNotContain(model.VisiblePipelineItems, profile => profile.Id == id);
         Assert.Empty(model.Settings.PipelineLibrary); Assert.False(File.Exists(Path.Combine(fixture.Root, "settings.json")));
         Assert.Equal(45, model.Settings.TimeoutSeconds); Assert.True(model.HasUnsavedSettings); Assert.False(model.CanDeletePrompt);
@@ -196,7 +196,7 @@ public sealed class EmbeddedModelPromptTests
     {
         using var fixture = new Fixture(); await using var model = fixture.Model();
         model.SelectedPipeline = SubtitlePipelinePresets.Direct; model.CopyPromptCommand.Execute(null);
-        model.UserTemplate = "当前草稿 {source_text}"; model.PromptSectionIndex = 2;
+        model.BatchTranslation = false; model.UserTemplate = "当前草稿 {source_text}"; model.PromptSectionIndex = 2;
         Assert.Contains("当前草稿 Hello.", model.PromptUserPreview); Assert.DoesNotContain("{source_text}", model.PromptUserPreview);
         Assert.True(model.CanCopyPromptPreview); Assert.True(model.HasPromptEdits); Assert.Empty(model.Settings.PipelineLibrary);
         await model.CopyPromptPreviewCommand.ExecuteAsync(null); Assert.Equal(model.PromptSamplePreview, fixture.Dialogs.CopiedText);
@@ -241,6 +241,7 @@ public sealed class EmbeddedModelPromptTests
     {
         using var fixture = new Fixture(); await using var model = fixture.Model();
         model.SelectedPipeline = SubtitlePipelinePresets.Direct; model.CopyPromptCommand.Execute(null);
+        model.UserTemplate = PromptPresets.SingleSimple.UserTemplate;
         model.BatchTranslation = true; Assert.Contains("source_text", model.PromptValidationError);
         await model.SavePromptCommand.ExecuteAsync(null); Assert.NotEmpty(model.Error); Assert.Empty(model.Settings.PipelineLibrary);
         model.UserTemplate = "返回 ID 对应译文 JSON {cues_json}"; model.PromptBatchSize = 3;
@@ -263,8 +264,8 @@ public sealed class EmbeddedModelPromptTests
         Assert.Contains("新媒体的默认管线", fixture.Dialogs.ConfirmationMessage); Assert.Single(model.Settings.PipelineLibrary);
         fixture.Dialogs.Confirm = true; await model.DeletePromptCommand.ExecuteAsync(null);
         Assert.Empty(model.Error); var loaded = (await fixture.Store.LoadAsync())!;
-        Assert.Empty(loaded.PipelineLibrary); Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, loaded.DefaultPipelineId);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, model.DefaultPipeline!.Id);
+        Assert.Empty(loaded.PipelineLibrary); Assert.Equal(SubtitlePipelinePresets.Direct.Id, loaded.DefaultPipelineId);
+        Assert.Equal(SubtitlePipelinePresets.Direct.Id, model.DefaultPipeline!.Id);
         Assert.DoesNotContain(model.PipelineItems, profile => profile.Id == id);
     }
 
@@ -275,7 +276,7 @@ public sealed class EmbeddedModelPromptTests
         model.ProviderIndex = (int)TranslationProvider.Local; model.SelectedPipeline = SubtitlePipelinePresets.TwoStage;
         model.CopyPromptCommand.Execute(null); model.UserTemplate = "无效的未保存草稿";
         await model.TestEngineCommand.ExecuteAsync(null); Assert.Empty(model.Error);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, fixture.Jobs.EngineSettings!.GetPipeline().Id);
+        Assert.Equal(SubtitlePipelinePresets.Direct.Id, fixture.Jobs.EngineSettings!.GetPipeline().Id);
         var bad = Custom("无效的其他模板") with { Translation = PromptPresets.SingleSimple with { UserTemplate = "缺少变量" } }; model.Settings.PipelineLibrary[bad.Id] = bad;
         await model.TestEngineCommand.ExecuteAsync(null); Assert.Empty(model.Error);
         Assert.Contains("无效的其他模板", Assert.Throws<ArgumentException>(() => ConfigurationStore.Validate(model.Settings)).Message);
@@ -286,7 +287,7 @@ public sealed class EmbeddedModelPromptTests
     {
         using var fixture = new Fixture(); await using var model = fixture.Model();
         model.ProviderIndex = (int)TranslationProvider.Local; model.SelectedPipeline = SubtitlePipelinePresets.Direct; model.CopyPromptCommand.Execute(null);
-        model.UserTemplate = "原模板 {source_text}"; await model.SavePromptCommand.ExecuteAsync(null); model.DefaultPipeline = model.SelectedPipeline;
+        model.BatchTranslation = false; model.UserTemplate = "原模板 {source_text}"; await model.SavePromptCommand.ExecuteAsync(null); model.DefaultPipeline = model.SelectedPipeline;
         var file = Path.Combine(fixture.Root, "test.gguf"); await File.WriteAllTextAsync(file, "GGUF测试"); model.Settings.ModelPath = file;
         await model.SaveSettingsCommand.ExecuteAsync(null); model.TaskProviderIndex = (int)TranslationProvider.Local; model.InputPath = "fixture.mp4";
         await model.RunCommand.ExecuteAsync(null); Assert.True(model.CanExport);
@@ -351,6 +352,7 @@ public sealed class EmbeddedModelPromptTests
             var saveTop = view.FindControl<Button>("SettingsSaveButton")!.TranslatePoint(default, window)!.Value;
             Assert.True(editorBottom.Y <= saveTop.Y);
             view.FindControl<TextBox>("PromptNameEditor")!.SetCurrentValue(TextBox.TextProperty, "界面自定义模板");
+            model.BatchTranslation = false;
             view.FindControl<TextBox>("PromptUserEditor")!.SetCurrentValue(TextBox.TextProperty, "规则 {source_text}");
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             fixture.Dialogs.SwitchCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -65,6 +65,7 @@ public sealed class ProjectWorkflowTests
     public async Task MethodChangeAfterFailureKeepsStepSnapshotAndDoesNotRepeatAsr(bool failGeneration)
     {
         using var fixture = new Fixture(); await using var model = fixture.Model(); model.InputPath = "one.mp4";
+        model.TaskPipeline = SubtitlePipelinePresets.TwoStage;
         if (failGeneration) fixture.Jobs.GenerationFailure = new InvalidDataException("模拟联合失败"); else fixture.Jobs.Partial = true;
         await model.RunCommand.ExecuteAsync(null);
         fixture.Jobs.GenerationFailure = null; fixture.Jobs.Partial = false;

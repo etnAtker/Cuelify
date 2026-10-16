@@ -77,7 +77,7 @@ public sealed class PipelineIsolationTests
     [Fact]
     public void MissingStepModelDoesNotSilentlySelectAnotherModel()
     {
-        var settings = new AppSettings();
+        var settings = new AppSettings { TaskPipelineId = SubtitlePipelinePresets.TwoStage.Id };
         Assert.Throws<ArgumentException>(() => settings.ForStep(TaskStage.Translation));
         settings.PipelineModelDefaults[settings.GetPipeline().Id] = new() { [TaskStage.Subtitles] = "missing" };
         Assert.Throws<ArgumentException>(() => settings.ForStep(TaskStage.Subtitles));

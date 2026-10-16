@@ -106,7 +106,7 @@ public sealed class TimelineTests
     }
 
     [Fact]
-    public void ZeroDurationWordsUseNearestCompatibleSpeakerAndTimeRangeUnion()
+    public void ZeroDurationWordsRemainInTheirSentenceUntilSpeakerChanges()
     {
         var cues = new CueBuilder().Build([W("甲", 0, 1, "a"), W("尾", 1.2, 1.2, "a"),
             W("乙", 1.2, 2, "b")]);
@@ -131,22 +131,21 @@ public sealed class TimelineTests
     }
 
     [Theory]
-    [InlineData(.5, true)] [InlineData(.5001, false)]
-    public void ZeroDurationToleranceBoundaryKeepsDistantWordsInIndependentSentences(double gap, bool merges)
+    [InlineData(.5)] [InlineData(.5001)] [InlineData(6)]
+    public void ZeroDurationWordsDoNotCreateSentenceBoundariesAcrossGaps(double gap)
     {
-        var cues = new CueBuilder().Build([W("你", 1, 1), W("好", 1 + gap, 2.5)]);
-        Assert.Equal(merges ? 1 : 2, cues.Count);
-        Assert.Equal(merges ? "你好" : "你", cues[0].SourceText);
-        Assert.Equal(merges ? S(2.5) : S(1.5), cues[0].End);
+        var end = Math.Max(2.5, 2 + gap);
+        var cue = Assert.Single(new CueBuilder().Build([W("你", 1, 1), W("好", 1 + gap, end)]));
+        Assert.Equal("你好", cue.SourceText); Assert.Equal(S(end), cue.End);
     }
 
     [Fact]
     public void ZeroDurationToleranceCanBeConfiguredWithoutChangingRecognitionWords()
     {
-        var words = new[] { W("你", 1, 1), W("好", 1.4, 2) };
+        var words = new[] { W("你好。", 1, 1), W("好。", 1.4, 2) };
         var cues = new CueBuilder().Build(words, new() { ZeroDurationTolerance = S(.2) });
         Assert.Equal(2, cues.Count); Assert.Equal(S(1.2), cues[0].End);
-        Assert.Single(new CueBuilder().Build(words)); Assert.Equal(words[0].Start, words[0].End);
+        Assert.Equal(2, new CueBuilder().Build(words).Count); Assert.Equal(words[0].Start, words[0].End);
     }
 
     [Fact]
@@ -171,9 +170,23 @@ public sealed class TimelineTests
     {
         var cues = new CueBuilder().Build([W("你好", 0, .5, "a"), W("世界。", .5, 1.1, "a"), W("はい。", 1, 1.5, "b")]);
         Assert.Equal(2, cues.Count);
-        Assert.Equal("你好世界。", cues[0].SourceText);
-        Assert.Equal(S(1), cues[1].Start);
+        Assert.Equal("你好世界。", cues[0].SourceText); Assert.Equal("はい。", cues[1].SourceText);
+        Assert.Equal(S(0), cues[0].Start); Assert.Equal(S(1.1), cues[0].End);
+        Assert.Equal(S(1), cues[1].Start); Assert.Equal(S(1.5), cues[1].End);
         Assert.Contains("はい。", SrtSerializer.SerializeSource(cues));
+    }
+
+    [Fact]
+    public void SliceDuplicatesAreRemovedBeforePunctuationSegmentationWithoutMergingDifferentSentences()
+    {
+        var words = new WordTimelineMerger().Merge([
+            new(new(0, S(0), S(2), true), new("ja", [W("はい。", 1.8, 2)])),
+            new(new(1, S(1.75), S(4), false), new("ja", [W("はい。", .05, .25), W("次。", .17, 1.25)]))]);
+        Assert.Equal(2, words.Count);
+        var result = new CueBuilder().BuildWithRanges(words);
+        Assert.Equal(["はい。", "次。"], result.Cues.Select(c => c.SourceText));
+        Assert.Equal(S(2), result.Cues[0].End); Assert.Equal(S(1.92), result.Cues[1].Start);
+        result.ValidateSource(words.Count);
     }
 
     [Fact]

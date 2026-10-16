@@ -47,14 +47,12 @@ public sealed record SubtitlePipelineProfile(string Name, SegmentationMethod Met
     public double ReadingCharactersPerSecond { get; init; } = 12;
     public SegmentationOutputFormat SegmentationFormat { get; init; } = SegmentationOutputFormat.SourceTexts;
     [JsonIgnore] public object SegmentationIdentity => Method == SegmentationMethod.Program
-        ? new { Method, Segmentation = Method == SegmentationMethod.Model ? Segmentation : null,
-        BlockSeconds = Method == SegmentationMethod.Model ? BlockSeconds : 0, ContextCharacters = Method == SegmentationMethod.Model ? ContextCharacters : 0,
-        MaximumCueSeconds, MinimumCueSeconds }
+        ? new { Method, MinimumCueSeconds }
         : new { Method, Segmentation, BlockSeconds, ContextCharacters, MaximumCueSeconds, MinimumCueSeconds, SegmentationFormat };
     [JsonIgnore] public PromptProfile EffectiveTranslation => Translation with { Parameters = TranslationParameters,
-        MaximumTextCharacters = LineCharacters * 2, ReadingCharactersPerSecond = ReadingCharactersPerSecond };
+        ReadingCharactersPerSecond = ReadingCharactersPerSecond, LineCharacters = LineCharacters };
     [JsonIgnore] public object TranslationIdentity => new { Translation = EffectiveTranslation.ExecutionIdentity,
-        BeforeCues, AfterCues, MaximumContextCharacters };
+        BeforeCues, AfterCues, MaximumContextCharacters, LineCharacters };
     public override string ToString() => Name;
 
     public void Validate() { ValidateSegmentation(); ValidateTranslation(); }
@@ -67,7 +65,8 @@ public sealed record SubtitlePipelineProfile(string Name, SegmentationMethod Met
     {
         ValidateMetadata();
         if (!double.IsFinite(MaximumCueSeconds) || MaximumCueSeconds is < 1 or > 15 ||
-            !double.IsFinite(MinimumCueSeconds) || MinimumCueSeconds < 0 || MinimumCueSeconds > MaximumCueSeconds)
+            !double.IsFinite(MinimumCueSeconds) || MinimumCueSeconds < 0 ||
+            MinimumCueSeconds > (Method == SegmentationMethod.Program ? 15 : MaximumCueSeconds))
             throw new ArgumentException("分句配置无效，请检查分块、上下文及字幕时长。");
         if (Method == SegmentationMethod.Program) return;
         if (!Enum.IsDefined(SegmentationFormat)) throw new ArgumentException("分句输出格式无效。");
@@ -94,7 +93,7 @@ public sealed record SubtitlePipelineProfile(string Name, SegmentationMethod Met
 public static class SubtitlePipelinePresets
 {
     public static readonly SubtitlePipelineProfile Direct = new("程序分句后翻译", SegmentationMethod.Program)
-    { Id = "pipeline-direct", Description = "程序分句，再独立翻译。", Translation = PromptPresets.SingleSimple };
+    { Id = "pipeline-direct", Description = "按句末标点分句，批量翻译后分行。", Translation = PromptPresets.BatchSubtitles };
     public static readonly SubtitlePipelineProfile TwoStage = new("模型分句后翻译", SegmentationMethod.Model)
     { Id = "pipeline-two-stage", Description = "模型选择自然分句，再独立翻译。", Translation = PromptPresets.BatchSubtitles with { BatchSize = 25 },
         SegmentationFormat = SegmentationOutputFormat.SourceTexts,

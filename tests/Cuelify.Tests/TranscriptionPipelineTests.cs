@@ -50,11 +50,11 @@ public sealed class TranscriptionPipelineTests
         using var directory = new TestDirectory();
         var input = await NativeMediaTests.Fixture(directory, duration: 1);
         var asr = new FakeAsr { Behavior = (_, _, _) => Task.FromResult(new AsrTranscript("zho",
-            [new("你", TimeSpan.FromSeconds(.1), TimeSpan.FromSeconds(.1), null),
-             new("好", TimeSpan.FromSeconds(.5), TimeSpan.FromSeconds(.9), null)])) };
+            [new("你好。", TimeSpan.FromSeconds(.1), TimeSpan.FromSeconds(.1), null),
+             new("欢迎。", TimeSpan.FromSeconds(.5), TimeSpan.FromSeconds(.9), null)])) };
         var pipeline = Pipeline(directory, new(), asr);
         var first = await pipeline.RunAsync(input, directory.File("first.srt"), Options);
-        Assert.Single(first.Cues); Assert.Equal("你好", first.Cues[0].SourceText);
+        Assert.Equal(2, first.Cues.Count); Assert.Equal("你好。", first.Cues[0].SourceText);
         var second = await pipeline.RunAsync(input, directory.File("second.srt"), Options with
             { Cues = new() { ZeroDurationTolerance = TimeSpan.FromMilliseconds(200) } });
         Assert.Equal(2, second.Cues.Count); Assert.Equal(TimeSpan.FromSeconds(.3), second.Cues[0].End);
@@ -73,8 +73,8 @@ public sealed class TranscriptionPipelineTests
         var pipeline = Pipeline(directory, vad, asr);
         var first = await pipeline.RunAsync(input, directory.File("first.srt"), Options);
         Assert.True(first.AsrRequests >= 3);
-        Assert.Contains("00:00:01,100", await File.ReadAllTextAsync(first.OutputPath));
-        var second = await pipeline.RunAsync(input, directory.File("second.srt"), Options with { Cues = new CueBuilderOptions { PauseThreshold = TimeSpan.FromSeconds(2) } });
+        Assert.Single(first.Cues); Assert.Contains("00:00:00,100", await File.ReadAllTextAsync(first.OutputPath));
+        var second = await pipeline.RunAsync(input, directory.File("second.srt"), Options with { Cues = new CueBuilderOptions { ZeroDurationTolerance = TimeSpan.FromSeconds(.2) } });
         Assert.Equal(0, second.AsrRequests);
         Assert.Equal(first.Chunks.Count, second.CacheHits);
         Assert.Equal(1, vad.Calls);

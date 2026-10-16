@@ -32,7 +32,7 @@ public sealed class SubtitlePipelineWorkflowTests
             Assert.True(selector.IsEffectivelyVisible); Assert.Equal(2, selector.ItemCount);
             selector.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, SubtitlePipelinePresets.TwoStage);
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            Assert.Equal(SubtitlePipelinePresets.TwoStage, model.Workspace.PipelineDraft); Assert.Equal(SubtitlePipelinePresets.TwoStage, model.Settings.GetPipeline());
+            Assert.Equal(SubtitlePipelinePresets.TwoStage, model.Workspace.PipelineDraft); Assert.Equal(SubtitlePipelinePresets.Direct, model.Settings.GetPipeline());
             Assert.True(selector.Bounds.Width > 200);
             var save = window.GetVisualDescendants().OfType<WorkspaceDialogView>().Single().FindControl<Button>("ConfirmWorkspaceDialog")!;
             Assert.True(save.IsEffectivelyVisible); Assert.True(save.TranslatePoint(default, window)!.Value.Y + save.Bounds.Height <= height);
@@ -83,14 +83,14 @@ public sealed class SubtitlePipelineWorkflowTests
         await model.RunCommand.ExecuteAsync(null);
         Assert.True(model.CanExport); Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, fixture.Jobs.GenerationSettings!.GetPipeline().Id);
         Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, fixture.Jobs.LastSettings!.GetPipeline().Id.Replace("snapshot:", ""));
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, model.Settings.GetPipeline().Id);
+        Assert.Equal(SubtitlePipelinePresets.Direct.Id, model.Settings.GetPipeline().Id);
     }
 
     [AvaloniaFact]
     public async Task IndependentResultAlwaysTranslatesAndRetryKeepsOriginalTaskPipeline()
     {
         using var fixture = new Fixture();
-        await using var model = fixture.Model(); model.InputPath = "fixture.mp4";
+        await using var model = fixture.Model(); model.TaskPipeline = SubtitlePipelinePresets.TwoStage; model.InputPath = "fixture.mp4";
         await model.RunCommand.ExecuteAsync(null);
         Assert.True(model.CanExport); Assert.NotNull(fixture.Jobs.LastSettings);
         Assert.All(model.Rows, r => Assert.Equal("中文译文", r.Translation));
@@ -134,6 +134,6 @@ public sealed class SubtitlePipelineWorkflowTests
         Assert.Equal(SegmentationMethod.Model, saved.Method);
         Assert.Equal(.2, saved.Segmentation.Parameters.Temperature); Assert.Equal(0, saved.TranslationParameters.Temperature);
         Assert.Equal(20, saved.LineCharacters); Assert.Equal(30, saved.BlockSeconds);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Id, model.Settings.GetPipeline().Id);
+        Assert.Equal(SubtitlePipelinePresets.Direct.Id, model.Settings.GetPipeline().Id);
     }
 }

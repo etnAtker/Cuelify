@@ -34,9 +34,8 @@
                 <NumericUpDown Value="{Binding Settings.ChunkSearchSeconds}" Minimum="0" Maximum="300" AutomationProperties.Name="切点前后搜索时长 / 秒" />
                 <TextBlock Text="音频片段重叠时长 / 毫秒" />
                 <NumericUpDown Value="{Binding Settings.OverlapMs}" Minimum="0" Maximum="1000" AutomationProperties.Name="音频片段重叠时长 / 毫秒" />
-                <TextBlock Text="零时长字幕合并间隔 / 毫秒" />
-                <NumericUpDown Value="{Binding Settings.ZeroDurationToleranceMs}" Minimum="1" Maximum="7000" Increment="100" AutomationProperties.Name="零时长字幕合并间隔 / 毫秒" />
-                <TextBlock Classes="muted" Text="在此间隔内与相邻文本合并；没有相邻文本时，以此时长单独显示。" />
+                <TextBlock Text="零时长字幕显示时长 / 毫秒" />
+                <NumericUpDown Value="{Binding Settings.ZeroDurationToleranceMs}" Minimum="1" Maximum="7000" Increment="100" AutomationProperties.Name="零时长字幕显示时长 / 毫秒" />
                 <TextBlock Text="语音检测阈值" />
                 <NumericUpDown Value="{Binding Settings.VadThreshold}" Minimum="0.01" Maximum="1" Increment="0.05" AutomationProperties.Name="语音检测阈值" />
                 <TextBlock Text="最短语音 / 毫秒" />
@@ -269,9 +268,9 @@
                     <TextBlock Text="翻译参考前文条数" /><NumericUpDown Value="{Binding PipelineBeforeCues}" Minimum="0" Maximum="8" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="翻译参考前文条数" />
                     <TextBlock Text="翻译参考后文条数" /><NumericUpDown Value="{Binding PipelineAfterCues}" Minimum="0" Maximum="8" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="翻译参考后文条数" />
                     <TextBlock Text="翻译参考字符上限" /><NumericUpDown Value="{Binding PipelineContextBudget}" Minimum="0" Maximum="20000" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="翻译参考字符上限" />
-                    <TextBlock Text="最长字幕时间（秒）" /><NumericUpDown Value="{Binding PipelineMaximumSeconds}" Minimum="1" Maximum="15" IsEnabled="{Binding CanEditSegmentationSettings}" AutomationProperties.Name="最长字幕时间（秒）" />
-                    <TextBlock Text="最短显示目标（秒）" /><NumericUpDown Value="{Binding PipelineMinimumSeconds}" Minimum="0" Maximum="15" IsEnabled="{Binding CanEditSegmentationSettings}" AutomationProperties.Name="最短显示目标（秒）" />
-                    <TextBlock Text="每行字数" /><NumericUpDown Value="{Binding PipelineLineCharacters}" Minimum="5" Maximum="80" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="每行字数" />
+                    <TextBlock Text="最长字幕时间（秒）" IsVisible="{Binding HasSegmentationStage}" /><NumericUpDown Value="{Binding PipelineMaximumSeconds}" Minimum="1" Maximum="15" IsVisible="{Binding HasSegmentationStage}" IsEnabled="{Binding CanEditSegmentationSettings}" AutomationProperties.Name="最长字幕时间（秒）" />
+                    <TextBlock Text="最短显示目标（秒）" /><NumericUpDown Value="{Binding PipelineMinimumSeconds}" Minimum="0" Maximum="15" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="最短显示目标（秒）" />
+                    <TextBlock Text="每行字数目标" /><NumericUpDown Value="{Binding PipelineLineCharacters}" Minimum="5" Maximum="80" IsEnabled="{Binding CanEditPrompt}" ToolTip.Tip="翻译后统一分行，长句可以显示为多行。" AutomationProperties.Name="每行字数" />
                     <TextBlock Text="阅读速度目标（字/秒）" /><NumericUpDown Value="{Binding PipelineReadingSpeed}" Minimum="1" Maximum="40" IsEnabled="{Binding CanEditPrompt}" AutomationProperties.Name="阅读速度目标（字/秒）" />
                     <Expander Header="分句参数" IsVisible="{Binding HasSegmentationStage}"><StackPanel Spacing="8">
                       <TextBlock Classes="muted" Text="留空使用模型默认值。参数支持取决于服务。" TextWrapping="Wrap" />

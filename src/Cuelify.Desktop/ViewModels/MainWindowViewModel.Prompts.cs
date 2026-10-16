@@ -94,7 +94,7 @@ public partial class MainWindowViewModel
         _loadingPrompt = true;
         try { HasPromptEdits = false; RefreshPipelineItems(); }
         finally { _loadingPrompt = false; }
-        OpenPrompt(PipelineItems.FirstOrDefault(profile => profile.Id == _selectedPrompt?.Id) ?? SubtitlePipelinePresets.TwoStage);
+        OpenPrompt(PipelineItems.FirstOrDefault(profile => profile.Id == _selectedPrompt?.Id) ?? Settings.GetPipeline());
     }
     private void RefreshPipelineItems()
     {
@@ -254,11 +254,11 @@ public partial class MainWindowViewModel
     {
         if (!CanDeletePrompt) return;
         var id = _selectedPrompt!.Id;
-        var message = $"删除管线“{Sanitize(ProfileName)}”？" + (PromptHasReferences ? $"\n{PromptReferences}\n新媒体的默认管线将切换为模型分句后翻译。" : "");
+        var message = $"删除管线“{Sanitize(ProfileName)}”？" + (PromptHasReferences ? $"\n{PromptReferences}\n新媒体的默认管线将切换为程序分句后翻译。" : "");
         if (!await _dialogs.ConfirmAsync(message) || !CanDeletePrompt || id != _selectedPrompt?.Id) return;
         if (!Settings.PipelineLibrary.ContainsKey(id))
         {
-            OpenPrompt(SubtitlePipelinePresets.TwoStage); Error = ""; SettingsStatus = "未保存的管线已删除"; return;
+            OpenPrompt(SubtitlePipelinePresets.Direct); Error = ""; SettingsStatus = "未保存的管线已删除"; return;
         }
         IsSavingSettings = true;
         using var feedback = BeginFeedback("正在删除字幕管线…");
@@ -271,7 +271,7 @@ public partial class MainWindowViewModel
             _savedSettings = Services.ConfigurationStore.Snapshot(snapshot);
             RefreshTaskPipelines();
             HasUnsavedSettings = false; Error = ""; SettingsStatus = "管线已删除";
-            OpenPrompt(SubtitlePipelinePresets.TwoStage); ResetEngineStatus(); OnPropertyChanged(nameof(TaskPromptSummary)); RefreshCommands();
+            OpenPrompt(SubtitlePipelinePresets.Direct); ResetEngineStatus(); OnPropertyChanged(nameof(TaskPromptSummary)); RefreshCommands();
         }
         catch (Exception exception) { ReportError(exception); }
         finally { IsSavingSettings = false; }
@@ -286,7 +286,7 @@ public partial class MainWindowViewModel
         try
         {
             var pipeline = PromptDraft(); pipeline.Validate();
-            var profile = pipeline.Translation with { Parameters = pipeline.TranslationParameters, MaximumTextCharacters = pipeline.LineCharacters * 2, ReadingCharactersPerSecond = pipeline.ReadingCharactersPerSecond };
+            var profile = pipeline.EffectiveTranslation;
             SubtitleCue[] sample = [new("sample-1", TimeSpan.Zero, TimeSpan.FromSeconds(1), "Hello.", null),
                 new("sample-2", TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), "How are you?", null)];
             var settings = new TranslationSettings { SourceLanguage = "英语", TargetLanguage = "中文", TargetStyle = Settings.TargetStyle };

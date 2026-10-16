@@ -129,8 +129,7 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
             notice => progress.Report(new("AuditWarning", []) { AuditWarning = notice }));
         var result = await new TranslationOrchestrator(engine, directory, fallback, audit)
             .TranslateAsync(cues, settings.GetProfile(), settings.TranslationSettings(), selectedIds, progress, token, previousCues);
-        return result with { Cues = result.Cues.Select(c => c.TranslatedText is null ? c : c with
-            { TranslatedText = PipelineDisplay.Wrap(c.TranslatedText, settings.GetPipeline().LineCharacters) }).ToArray() };
+        return result;
     }, token);
 
     public Task<SubtitlePipelineResult> GenerateCuesAsync(TranscriptionResult source, AppSettings settings, string key,

@@ -14,9 +14,15 @@ namespace Cuelify.Desktop.Tests;
 
 public sealed class RefactorWorkflowTests
 {
-    private static async Task Import(Fixture fixture, MainWindowViewModel model)
+    private static async Task Import(Fixture fixture, MainWindowViewModel model, SubtitlePipelineProfile? pipeline = null)
     {
         await model.InitializeCommand.ExecuteAsync(null);
+        if (pipeline is not null)
+        {
+            model.DefaultPipeline = pipeline;
+            await model.SaveSettingsCommand.ExecuteAsync(null);
+            Assert.Empty(model.Error);
+        }
         var path = Path.Combine(fixture.Root, "media.mp4"); await File.WriteAllTextAsync(path, "fixture");
         await model.AddMediaPathsAsync([path]);
     }
@@ -38,6 +44,7 @@ public sealed class RefactorWorkflowTests
     public void LocalTimeoutSurvivesStageSnapshotAndChangesAreDetected(TaskStage kind)
     {
         var settings = new ConfigurationStore().CreateDefaults(); settings.Provider = TranslationProvider.Local; settings.TimeoutSeconds = 37;
+        settings.TaskPipelineId = SubtitlePipelinePresets.TwoStage.Id;
         var snapshot = StageSettingsSnapshot.Capture(kind, settings);
         var restored = ConfigurationStore.ReadSnapshot(snapshot)!;
         Assert.Equal(TimeSpan.FromSeconds(37), restored.LocalOptions().InferenceTimeout);
@@ -54,7 +61,7 @@ public sealed class RefactorWorkflowTests
     [InlineData(true)]
     public async Task CompletedLegacyBranchCanTranslateExportAndBeRestored(bool missing)
     {
-        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model); await All(model);
+        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage); await All(model);
         var project = model.SelectedProject!; var task = model.SelectedMedia!.Document; var store = new ProjectStore(fixture.Root);
         task.Subtitles.Settings = Legacy(task.Subtitles.Settings!.Value, missing);
         var oldSnapshot = task.Subtitles.Settings.Value.GetRawText(); var oldVersion = task.Subtitles.Version;
@@ -80,7 +87,7 @@ public sealed class RefactorWorkflowTests
     [InlineData(ProcessingState.Cancelled, true)]
     public async Task IncompleteLegacyCannotResumeThroughStepOrBatchAndRestartCreatesTexts(ProcessingState state, bool missing)
     {
-        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model); await All(model);
+        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage); await All(model);
         var task = model.SelectedMedia!.Document; var project = model.SelectedProject!; var store = new ProjectStore(fixture.Root);
         task.Subtitles.Settings = Legacy(task.Subtitles.Settings!.Value, missing); task.Subtitles.State = state;
         task.Subtitles.FailedUnits = ["old-block.json"]; task.Translation = new();
@@ -104,7 +111,7 @@ public sealed class RefactorWorkflowTests
     [InlineData(true)]
     public async Task PureLocalBatchDoesNotUnlockCredentials(bool program)
     {
-        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model);
+        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage);
         await WorkspaceTestActions.ExecuteAsync(model, "Chunking:Complete"); await WorkspaceTestActions.ExecuteAsync(model, "Asr:Complete");
         if (program)
         {

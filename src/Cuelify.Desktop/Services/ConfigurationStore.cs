@@ -180,7 +180,7 @@ public sealed class ConfigurationStore(string? root = null)
         settings.SourceCode = SpeechLanguages.AsrCode(source, settings.SourceCode);
         settings.SourceLanguage = source?.Name ?? "自动识别";
         if (step is null or Cuelify.Core.Projects.TaskStage.Asr || step == Cuelify.Core.Projects.TaskStage.Subtitles && settings.GetPipeline().Method == SegmentationMethod.Program)
-            if (settings.ZeroDurationToleranceMs is < 1 or > 7000) throw new ArgumentException("零时长字幕的合并间隔应为 1～7000 毫秒。");
+            if (settings.ZeroDurationToleranceMs is < 1 or > 7000) throw new ArgumentException("零时长字幕的显示时长应为 1～7000 毫秒。");
         if (!Enum.IsDefined(settings.Provider) || step is null && settings.Theme is not ("系统" or "浅色" or "深色")) throw new ArgumentException("提供商或主题无效。");
         if (step == Cuelify.Core.Projects.TaskStage.Subtitles) settings.SegmentationSettings().Validate();
         else if (step is null or Cuelify.Core.Projects.TaskStage.Translation) settings.TranslationSettings().Validate();

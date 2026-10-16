@@ -47,13 +47,13 @@ public sealed class GenerationAuditTrail(string directory, string modelName, IEn
 
     public async Task<IGenerationRequestAudit> CacheAsync(ITranslationEngine engine, TranslationRequest request, string unit, string source, string content,
         IReadOnlyList<string>? acceptedIds = null, string originalAuditId = "", string originalDirectory = "",
-        IReadOnlyList<GenerationAuditReference>? origins = null)
+        IReadOnlyList<GenerationAuditReference>? origins = null, string candidate = "")
     {
         origins ??= originalAuditId.Length > 0 && originalDirectory.Length > 0 ? [new(originalDirectory, originalAuditId)] : [];
         var audit = Create(engine, request, unit, "缓存命中", 0, originalAuditId, source, origins);
         audit.Record.Content = content;
         await audit.ValidationAsync("缓存命中", origins.Count == 0
-            ? "本次未发送请求；历史原始请求记录不可用。" : "本次未发送请求；父记录指向原生成调用。", acceptedIds: acceptedIds);
+            ? "本次未发送请求；历史原始请求记录不可用。" : "本次未发送请求；父记录指向原生成调用。", candidate: candidate, acceptedIds: acceptedIds);
         return audit;
     }
 

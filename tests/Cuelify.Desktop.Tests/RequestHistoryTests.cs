@@ -65,6 +65,8 @@ public sealed class RequestHistoryTests
     public async Task ModelDefaultsSaveSeparatelyAndMediaCanRestorePipelineDefaultWithoutChangingHistory()
     {
         using var fixture = new Fixture(); await using var model = fixture.Model(); await model.InitializeCommand.ExecuteAsync(null);
+        model.DefaultPipeline = SubtitlePipelinePresets.TwoStage;
+        model.SelectedPipeline = SubtitlePipelinePresets.TwoStage;
         model.DefaultSegmentationModel = model.PipelineModels.Single(choice => choice.Settings.LocalModelId == EmbeddedModelCatalog.Presets[^1].Id && choice.Settings.Provider == TranslationProvider.Local);
         model.DefaultTranslationModel = model.PipelineModels.First(choice => choice.Settings.Provider == TranslationProvider.DeepSeek);
         await model.SaveSettingsCommand.ExecuteAsync(null);

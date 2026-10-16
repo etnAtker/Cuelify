@@ -1,4 +1,5 @@
 using System.Text;
+using System.Globalization;
 using Cuelify.Core.Speech;
 using Cuelify.Core.Subtitles;
 
@@ -48,15 +49,55 @@ public static class PipelineDisplay
 
     public static string Wrap(string text, int lineCharacters)
     {
-        var runes = text.Replace("\r", "").Replace("\n", "").EnumerateRunes().ToArray();
-        if (runes.Length <= lineCharacters) return string.Concat(runes);
-        if (runes.Length > lineCharacters * 2) throw new InvalidDataException("译文超出两行显示长度，请重翻或调整管线每行字数。");
-        var split = (runes.Length + 1) / 2;
-        var minimum = Math.Max(runes.Length - lineCharacters, runes.Length / 3);
-        var maximum = Math.Min(lineCharacters, runes.Length * 2 / 3);
-        var candidates = Enumerable.Range(minimum, maximum - minimum + 1).Where(i => i > 0 && i < runes.Length &&
-            "，。！？；、,.!?; ".Contains(runes[i - 1].ToString(), StringComparison.Ordinal)).OrderBy(i => Math.Abs(i - split)).ToArray();
-        if (candidates.Length > 0) split = candidates[0];
-        return string.Concat(runes.Take(split)).TrimEnd() + "\n" + string.Concat(runes.Skip(split)).TrimStart();
+        if (lineCharacters <= 0) throw new ArgumentOutOfRangeException(nameof(lineCharacters));
+        // 已有换行保留；新增换行不删除空格，也不切开组合字符或连续的英文单词。
+        return string.Join('\n', text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n').Select(WrapLine));
+
+        string WrapLine(string line)
+        {
+            var elements = new List<string>();
+            var enumerator = StringInfo.GetTextElementEnumerator(line);
+            while (enumerator.MoveNext()) elements.Add(enumerator.GetTextElement());
+            var visibleEnd = elements.Count;
+            while (visibleEnd > 0 && string.IsNullOrWhiteSpace(elements[visibleEnd - 1])) visibleEnd--;
+            var lines = new List<string>();
+            var start = 0;
+            while (visibleEnd - start > lineCharacters)
+            {
+                var remaining = visibleEnd - start;
+                var target = start + (int)Math.Ceiling((double)remaining / (int)Math.Ceiling((double)remaining / lineCharacters));
+                var maximum = start + lineCharacters;
+                var candidates = Enumerable.Range(start + 1, maximum - start).Where(CanBreak).ToArray();
+                var natural = candidates.Where(i => i >= start + Math.Max(1, (target - start) / 2) &&
+                    (string.IsNullOrWhiteSpace(elements[i - 1]) || "，。！？；：、,.!?;:".Contains(elements[i - 1], StringComparison.Ordinal))).ToArray();
+                var split = (natural.Length > 0 ? natural : candidates).OrderBy(i => Math.Abs(i - target)).FirstOrDefault();
+                // 单个英文长词或标点组合超出行宽时保持完整，行宽是排版目标。
+                if (split == 0) split = Enumerable.Range(maximum + 1, elements.Count - maximum).First(CanBreak);
+                while (split < elements.Count && string.IsNullOrWhiteSpace(elements[split])) split++;
+                lines.Add(string.Concat(elements.Skip(start).Take(split - start)));
+                start = split;
+            }
+            if (start < elements.Count || lines.Count == 0) lines.Add(string.Concat(elements.Skip(start)));
+            return string.Join('\n', lines);
+
+            bool CanBreak(int i)
+            {
+                if (i == elements.Count) return true;
+                var next = i; var previous = i - 1;
+                while (next < elements.Count && string.IsNullOrWhiteSpace(elements[next])) next++;
+                while (previous >= start && string.IsNullOrWhiteSpace(elements[previous])) previous--;
+                return previous >= start && next < elements.Count &&
+                    !ClosingPunctuation.Contains(elements[next], StringComparison.Ordinal) &&
+                    !OpeningPunctuation.Contains(elements[previous], StringComparison.Ordinal) &&
+                    !(WordPart(elements[i - 1]) && WordPart(elements[i]));
+            }
+        }
+
+        static bool WordPart(string element) => element.EnumerateRunes().First() is var rune &&
+            (rune.Value < 0x2e80 && Rune.IsLetterOrDigit(rune) || element is "_" or "'" or "’" or "-" or ".");
     }
+
+    private const string ClosingPunctuation = "，。！？；：、,.!?;:)]}）］｝」』】〉》”’ぁぃぅぇぉっゃゅょァィゥェォッャュョー";
+    private const string OpeningPunctuation = "([{（［｛「『【〈《“‘";
+
 }

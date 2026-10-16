@@ -48,7 +48,7 @@ Core 定义领域模型、接口和纯逻辑，不引用 Avalonia 或 Infrastruc
 
 词响应还原全局时间并去重，原始 Words 作为识别词中间结果，项目 ASR 不生成字幕。CueBuilder.BuildWithRanges 在独立程序分句步骤生成 cue 和连续词范围；模型分句生成同构 SubtitlePipelineResult。ValidateSource 验证 cue/range 对齐与连续完整覆盖。用户只导出严格译文 SRT。
 
-词解析和全局时间转换接受起止时间相同的词；原始词缓存不加人工时长。`CueBuilderOptions.ZeroDurationTolerance` 控制零时长文本的相邻合并及孤立字幕显示时长，默认 500 毫秒，桌面保存为 `ZeroDurationToleranceMs`。改变该值重新组装 cue，复用 ASR 分片缓存；翻译缓存仍由新 cue 内容和时间确定。
+词解析和全局时间转换接受起止时间相同的词；原始词缓存不加人工时长。`CueBuilderOptions.ZeroDurationTolerance` 仅用于分句后整条字幕无持续时间时的显示延长，默认 500 毫秒，桌面保存为 `ZeroDurationToleranceMs`。句内零时长词不寻找邻词、不强制独立成句。改变该值重新组装 cue，复用 ASR 分片缓存；翻译缓存仍由新 cue 内容和时间确定。
 
 ## 字幕管线
 
@@ -56,7 +56,9 @@ TaskStagePlan 固定分片→识别词→分句→结果，与分句方法、模
 
 `PipelinePromptBuilder` 按原词时间规划窗口，各起点允许所有满足最长字幕时间的末词 ID，没有标点、助词、说话人或固定停顿的硬筛选。新请求附连贯原文、以块起点为原点的紧凑时间词表和参考前后文，模型只输出 texts 原文数组。GenerationOutputContract 保存该块的原词文字与全部合法范围，ParseRanges 逐字映射连续词 ID 并验收时间；本地 OutputGrammarCompiler 将同一图的每条边编译为对应原文 JSON 字符串，Core 不携带 GBNF。云端同样验收，失败附具体原因并有限重试。WordEnds 的执行、提示词、解析、数字 GBNF 与拆块恢复已删除。PipelineSettingsMigration 从原始 JSON 识别格式 0 或缺失格式的旧模型分句；显示配置可投影为现行类型，但原始版本快照不改写。StageExecutionPolicy 阻止未完成旧分句继续/失败重试，重新执行创建新版本；完整旧结果仍作为固定字幕供翻译及导出使用。
 
-PipelineDisplay 从模型选择的连续词范围计算纯原文 cue，合并重叠/同起点文字，在可用静音内延长显示并生成最终 ID。ProgramSegmentation 保留 CueBuilder 对零时长词的处理，再在可用静音内满足最短显示目标。原词时码不修改；最终 cue 在分句版本中固定，翻译只替换译文并按两行目标换行，不再以译文长度调整时间。
+PipelineDisplay 从模型选择的连续词范围计算纯原文 cue，合并重叠/同起点文字，在可用静音内延长显示并生成最终 ID；此模型分句算法保持不变。ProgramSegmentation 和 TranscriptionPipeline 的原文 SRT 入口共用 CueBuilder：先按完整句末和明确说话人变化确定连续文本范围，再分别计算整句时码；逗号、停顿、时长、显示宽度和零时长词都不强制截断。短回应独立，句末闭引号/括号与前句同组；时间重叠或同起点不合句，各词范围只覆盖一次。整句零时长才补显示时长，有有效毫秒间隔时限制在下一句之前，同起点或不足有效显示间隔时仍独立保留正时长。ProgramSegmentation 仅在可用空隙中满足最短显示目标，不裁短原生句末。原词时码不修改；最终 cue 在分句版本中固定，翻译只替换译文，不以译文长度调整时间。
+
+只保留一套当前分句和排版算法，不引入算法版本开关或旧实现分支。StageExecutionPolicy 继续从历史快照读取模型与参数，成功结果保留，尚未完成部分使用当前算法；历史查看/导出直接读取冻结结果。历史 JSON 的未知字段自然忽略，配置/task schema 保持 6/3，不迁移或重算历史结果。
 
 新分句采用 `segmentation-texts-v1` 缓存身份，每个成功请求独立原子保存完整响应。块间按依赖顺序执行：除末块或单条响应外，确认前面各句，将最后一句连同后文再次请求；容量不足先缩小当前请求并保存 `.capacity.json`，未处理后半随暂存末句进入后续窗口。恢复从原词起点重新验收成功响应，确定相同的确认范围和暂存尾句，成功请求不重复发送。动态剩余工作单元使界面区分继续和失败重试，取消/失败不将暂存词计为完成；单词请求仍超限则明确失败。翻译请求并发不变，模型 slot 配置仍按既有模型档案分配。
 
@@ -67,7 +69,8 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 ```text
 原文 cue → 批次/上下文 → PromptBuilder → ITranslationEngine
         → AlignmentValidator → 部分接受/有限逐条补翻
-        → 原子缓存 → 已校验结果进度 → 完整性判定 → SRT
+        → 原子缓存（生成译文）→ PipelineDisplay.Wrap（统一分行）
+        → 已校验结果进度/结果持久化 → 完整性判定 → SRT
 ```
 
 - 兼容 API 与 DeepSeek 官方适配器复用 `ChatCompletionsTransport`，但请求能力映射分别处理。普通请求为非流式，只接收最终 `content`；思考文本不进入字幕。
@@ -82,6 +85,7 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 - 成功译文校验后持久化，每批结束发布 `TranslationProgress` 中的有效 cue 和失败 ID。桌面合并交错通知，不让晚到快照清掉已显示的成功译文。
 - `AlignmentValidator` 统一校验非空文本、允许的控制字符、纯文本/JSON 协议和 ID 对齐；不比较原译文是否相同，也不依赖源目标语言相同的豁免。服务响应、成功缓存和定向重翻恢复旧结果使用同一内容校验，缓存身份及 schema 保持不变，规则决定见 D019。
 - 定向重翻失效选中 ID 的旧缓存，恢复未选中结果；重翻失败或取消不能把该 ID 的旧成功译文重新当作本次结果。
+- `PromptProfile.LineCharacters` 仅供 TranslationOrchestrator 排版，不进入生成缓存身份；管线 TranslationIdentity 记录行宽，调整行宽只影响结果步骤并可复用相同生成请求。EffectiveTranslation 不再由行宽产生两行总字数上限，显式 MaximumTextCharacters 仍验收。Wrap 复用原有函数，按标点/空格选择自然断点，保留文字和已有换行，保护 Unicode 字素、连续英文词及数字；不可拆长词允许超出目标，长句可多行。所有正常/补翻/缓存/所选重翻走同一投影，未选中的历史译文保持原样。原始 Content 保留，Candidate 记录排版后的有效译文；桌面服务不再自行排版。
 
 缓存复用、对齐与实际云端参数应以[翻译编排](../../src/Cuelify.Infrastructure/Translation/TranslationOrchestrator.cs)和[云端选项](../../src/Cuelify.Infrastructure/Translation/CloudTranslationOptions.cs)为准；默认值不是服务商永远有效的 API 保证。
 
@@ -91,7 +95,7 @@ StageExecutionPolicy 共用步骤快照解析、模型/云端需求、未完成�
 
 StageResultReader 统一当前结果与历史预览的缺失/损坏/恢复读取。SubtitleRowsViewModel 分别拥有当前结果与历史预览的行和选择，共用投影、选择保持和完整性判定；TranslationResult.MergeAccepted 只合并相同 ID、原文及时码的成功通知。新结果初始化显式替换，避免重翻重新带入所选旧译文。SubtitleExportService 共用版本冻结、文件名、路径保护、覆盖确认与原子导出。
 
-模型字段由 ModelProfile 的本地/云端字段集维护；阶段捕获使用同一执行字段集，包含本地超时。旧快照缺少超时时仍使用兼容默认值，不能从当前全局配置反推历史值。DesktopJobService 共用分片/VAD/ASR 参数构造及翻译结果换行；RetryDelay 统一延迟上限与 Retry-After 判断，识别/翻译指数退避和分句固定延迟的既有策略保留。ProjectTaskService 收尾先确定失败/取消状态，再等待部分结果写入；分别尝试阶段记录和 task 保存，多个错误保留原始异常，不用写入失败绕过状态收尾。
+模型字段由 ModelProfile 的本地/云端字段集维护；阶段捕获使用同一执行字段集，包含本地超时。旧快照缺少超时时仍使用兼容默认值，不能从当前全局配置反推历史值。DesktopJobService 共用分片/VAD/ASR 参数构造，翻译排版统一归编排器；RetryDelay 统一延迟上限与 Retry-After 判断，识别/翻译指数退避和分句固定延迟的既有策略保留。ProjectTaskService 收尾先确定失败/取消状态，再等待部分结果写入；分别尝试阶段记录和 task 保存，多个错误保留原始异常，不用写入失败绕过状态收尾。
 
 
 `OperationProgressViewModel` 管理一次显示操作的阶段、计数、用时、取消状态和通知序号；`ProgressStatusView` 与共享 `operation-progress` 样式供步骤、准备、下载、凭证和结果加载复用。主窗口 Activity 保留跨页面活动，后台媒体的进度只投影到匹配媒体/步骤/版本，历史读取使用独立局部等待且不覆盖后台活动。阶段未知总量使用等待，短 I/O 延迟显示；结束停止计时器，旧显示作用域不能关闭或修改新操作。StageWorkProgress 为非持久化进度事件，使用 long 字节/工作量及单位；配置和任务 schema 不变。

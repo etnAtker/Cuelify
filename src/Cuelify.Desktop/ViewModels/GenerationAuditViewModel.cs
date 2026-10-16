@@ -122,7 +122,7 @@ public partial class GenerationAuditViewModel(string root, Func<string, Task> co
             RequestText = record.Request.Length > 0 ? record.Request : "没有已发送请求正文（缓存命中、准备失败或记录未完成）。\n\n逻辑请求：\n" + record.LogicalRequest;
             ResponseText = record.Response.Length > 0 ? record.Response : "没有原始正常返回；服务错误仅保存安全分类与状态。";
             ContentText = record.Content;
-            CandidateText = record.Candidate.Length > 0 ? record.Candidate : "此记录没有程序合并的候选结果。";
+            CandidateText = record.Candidate.Length > 0 ? record.Candidate : "此记录没有程序处理结果。";
             ValidationText = JsonSerializer.Serialize(new { record.State, record.Detail, record.AcceptedIds, record.ParentId,
                 record.CacheSource, record.FinishReason, record.GeneratedTokens, record.StartedAt, record.FinishedAt }, new JsonSerializerOptions { WriteIndented = true })
                 + (record.Preparation.Length == 0 ? "" : "\n\n实际提示词准备：\n" + record.Preparation);

@@ -75,6 +75,8 @@ dotnet test tests/Cuelify.Tests/Cuelify.Tests.csproj -c Release --filter 'FullyQ
 
 ## 真实验证
 
+程序分句的项目缓存离线验证使用 `ProgramSentenceReplayTests`。将 `CUELIFY_SENTENCE_TASK` 指向已有项目的 `task.json`，`CUELIFY_SENTENCE_ARTIFACTS` 指向独立忽略目录，可用 `CUELIFY_SENTENCE_EXPECTED_COUNT` 指定预期句数。执行 `dotnet test tests/Cuelify.Desktop.Tests/Cuelify.Desktop.Tests.csproj -c Release --filter 'FullyQualifiedName~ProgramSentenceReplayTests'`。测试只读取当前分句版本所引用的 ASR 词和分句快照，调用正式 DesktopJobService 程序分句路径，将结果、内部原文 SRT 和 evidence.json 写入新的 `replay-*` 产物目录。验证连续词覆盖、原词不变、显示文本一致和原任务/阶段文件哈希不变，不运行 ASR、模型分句或翻译，不覆盖项目结果；未提供路径时普通回归跳过。它是已有真实 ASR 数据的离线回放，不是新增识别或翻译验收。
+
 使用窗口中的连接测试与真实媒体流程验证云端服务和本地模型。新请求需要对应 Key，可能计费；缓存命中应单独记录，不能充当真实推理。确认 Vulkan 设备、非零 GPU layer offload、实际生成、取消与释放，不以设备发现或 CPU 生成代替。
 
 发行验收应包含独立无 SDK 的 Windows 11 x64、原生文件对话框/拖放、键盘焦点、明暗主题、100%/150%/200% DPI、长媒体听音与播放器加载 SRT。当前覆盖情况和待验收项统一在[验证状态](agents/status.md)维护。报告和运行日志保存到仓库外或忽略的 `artifacts/`。

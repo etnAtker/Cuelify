@@ -13,6 +13,8 @@ public sealed record PromptProfile(string Name, string SystemTemplate, string Us
     public InferenceParameters Parameters { get; init; } = new();
     public int? MaximumTextCharacters { get; init; }
     public double? ReadingCharactersPerSecond { get; init; }
+    // 排版不参与生成缓存身份，调整行宽可复用已验收的译文。
+    public int? LineCharacters { get; init; }
     [JsonIgnore] public TranslationOutputFormat OutputFormat => BatchTranslation ? TranslationOutputFormat.CueIdJson : TranslationOutputFormat.PlainText;
     [JsonIgnore] public object ExecutionIdentity => new { SystemTemplate, UserTemplate, BatchTranslation,
         BatchSize = BatchTranslation ? BatchSize : 1, MaximumBatchCharacters = BatchTranslation ? MaximumBatchCharacters : 0, Parameters, MaximumTextCharacters, ReadingCharactersPerSecond };
