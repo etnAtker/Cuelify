@@ -85,6 +85,7 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 - `GenerationOutputContract.InspectRanges` 先完整映射原文，再列出时长问题；映射/结构错误不猜测局部范围。`SegmentationRetryRequests` 共用正式构造器和当前版本参数，在预算内选择局部修复或整块回退。候选作为纠错 user 消息传递，保持本地/兼容适配器的 system/user 契约。局部验收后才能替换候选，整块再验收；不存在按提供商启用的策略分支。
 - `GenerationAuditTrail` 每次执行持有独立 RunId，每请求经 `IGenerationRequestAudit` 关联到适配器；不修改复用引擎的全局状态。传输层保存最终 HTTP 正文和正常响应，本地保存实际 completion 参数、GBNF、读取到的原始 SSE、停止证据及服务端模板/预算准备结果；编排器补充验收和合并候选。正文分文件保存、元数据原子更新，列表只读元数据，详情按需读取。写入失败通过 TranslationProgress.AuditWarning 存入步骤记录，不触发推理重试。
 - `PromptBuilder` 使用有限变量白名单，一次替换并正确处理 JSON；不执行模板表达式，也不再解释原文中的大括号。预设和输出格式位于 Core 的生产类型，不另写一套 UI 专用规则。
+- `PromptProfile.LineCharacters` 仅供 TranslationOrchestrator 排版，不进入生成缓存身份；管线 TranslationIdentity 记录行宽，调整行宽只影响结果步骤并可复用相同生成请求。EffectiveTranslation 不再由行宽产生两行总字数上限，显式 MaximumTextCharacters 仍验收。Wrap 复用原有函数，按标点/空格选择自然断点，保留文字和已有换行，保护 Unicode 字素、连续英文词及数字；不可拆长词允许超出目标，长句可多行。所有正常/补翻/缓存/所选重翻走同一投影，未选中的历史译文保持原样。原始 Content 保留，Candidate 记录排版后的有效译文；桌面服务不再自行排版。
 - 批量模板的批次受模板中条数与字符预算限制，单条模板固定请求一条。固定波次并发，前文取该波次开始时的稳定快照，避免完成顺序改变上下文和缓存身份。
 - `PromptProfile.BatchTranslation` 是单条/批量模式的唯一来源，输出协议由其推导；`ITranslationEngine` 不再声明输出格式。兼容 API、DeepSeek 与 `LocalTranslationEngine` 都可返回纯文本或 JSON，由编排器按模板交给统一校验器。本地并发默认 2、线上默认 4，范围均为 1～8，请求粒度与模板一致。本地复用 llama-server，经流式 completion 检查 EOS、输出长度、取消和超时。
 - `DesktopJobService` 按运行配置及模型/运行包文件版本复用服务；文件版本只读取完整路径、大小及修改时间。同版本且 `/health` 可用时复用引擎，冷启动检查运行包能力、Vulkan 设备与运行包内容哈希。模型只持有读取句柄，不计算内容哈希或解析 GGUF；加载错误由 llama.cpp 报告并脱敏记录。在需要模型的步骤执行前检查本地就绪。运行配置与文件版本进入翻译缓存，协议为 `local-pipeline-completion-v4`；保留旧缓存但不混用旧身份。
@@ -93,7 +94,6 @@ SegmentationIdentity 与 TranslationIdentity 分别描述本步参数，分句�
 - 成功译文校验后持久化，每批结束发布 `TranslationProgress` 中的有效 cue 和失败 ID。桌面合并交错通知，不让晚到快照清掉已显示的成功译文。
 - `AlignmentValidator` 统一校验非空文本、允许的控制字符、纯文本/JSON 协议和 ID 对齐；不比较原译文是否相同，也不依赖源目标语言相同的豁免。服务响应、成功缓存和定向重翻恢复旧结果使用同一内容校验，缓存身份及 schema 保持不变，规则决定见 D019。
 - 定向重翻失效选中 ID 的旧缓存，恢复未选中结果；重翻失败或取消不能把该 ID 的旧成功译文重新当作本次结果。
-- `PromptProfile.LineCharacters` 仅供 TranslationOrchestrator 排版，不进入生成缓存身份；管线 TranslationIdentity 记录行宽，调整行宽只影响结果步骤并可复用相同生成请求。EffectiveTranslation 不再由行宽产生两行总字数上限，显式 MaximumTextCharacters 仍验收。Wrap 复用原有函数，按标点/空格选择自然断点，保留文字和已有换行，保护 Unicode 字素、连续英文词及数字；不可拆长词允许超出目标，长句可多行。所有正常/补翻/缓存/所选重翻走同一投影，未选中的历史译文保持原样。原始 Content 保留，Candidate 记录排版后的有效译文；桌面服务不再自行排版。
 
 缓存复用、对齐与实际云端参数应以[翻译编排](../../src/Cuelify.Infrastructure/Translation/TranslationOrchestrator.cs)和[云端选项](../../src/Cuelify.Infrastructure/Translation/CloudTranslationOptions.cs)为准；默认值不是服务商永远有效的 API 保证。
 
@@ -194,6 +194,8 @@ ConfigurationStore 使用 Root 生成默认路径，将 schema 3/4/5 备份后�
 桌面服务将 CPU/原生重操作放到后台，进度经 Dispatcher 更新 UI。HTTP、Process 和推理共享取消传播；旧操作完成后的延迟通知不能污染新任务。重入由命令与业务状态共同保护。
 
 关闭窗口先请求取消，等待当前操作，再释放本地服务进程、HTTP 和会话凭据，最后排队关闭窗口，避免同步释放时重入 Closing。配置改变使本地引擎身份变化时，先结束旧服务再创建新实例。单条取消关闭对应流式连接，由服务撤销任务并归还 slot；进程异常退出不沿用旧 GPU 证据。Windows Job Object 随父进程句柄回收，防止应用异常结束后遗留服务。窗口事件订阅需有对应取消订阅，不能因导航增加多份回调。
+
+OperationProgressViewModel 共用计数、已用时间与当前步骤 ETA，使用 TimeProvider 的单调时间和首个完成点后的处理速率。切换阶段由既有 reset 通知清除估算，单位/总量改变或计数回退也重置；未知总量、样本不足、完成和取消不显示 ETA。MainWindow 全局活动栏绑定 Remaining，不预测后续阶段，不写入快照。工作台删除重复的 StepProgress，IsActiveStep 只用于当前步骤/版本状态；读取历史结果的 LoadingProgress 和设置中的下载/服务准备状态保留。
 
 ## 项目执行与依赖版本
 
