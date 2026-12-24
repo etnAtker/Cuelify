@@ -3,4 +3,8 @@
   <StreamGeometry x:Key="Icon.Workspace">M3,3 H10 V10 H3 Z M14,3 H21 V10 H14 Z M3,14 H10 V21 H3 Z M14,14 H21 V21 H14 Z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Logs">M4,3 H20 V21 H4 Z M7,6 V8 H17 V6 Z M7,11 V13 H17 V11 Z M7,16 V18 H14 V16 Z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Settings">M10,2 H14 L15,5 L18,6 L21,5 L23,9 L20,11 V14 L23,16 L21,20 L18,19 L15,20 L14,23 H10 L9,20 L6,19 L3,20 L1,16 L4,14 V11 L1,9 L3,5 L6,6 L9,5 Z M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Caption">M3,2 H21 Q23,2 23,4 V17 Q23,19 21,19 H10 L5,23 V19 H3 Q1,19 1,17 V4 Q1,2 3,2 Z M5,8 V10 H11 V8 Z M13,8 V10 H19 V8 Z M5,12 V14 H16 V12 Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Folder">M2,4 H9 L12,7 H22 V20 H2 Z M4,9 V18 H20 V9 Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Back">M10,2 L12,4 L5,11 H22 V14 H5 L12,21 L10,23 L0,12.5 Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Close">M3,5 L5,3 L12,10 L19,3 L21,5 L14,12 L21,19 L19,21 L12,14 L5,21 L3,19 L10,12 Z</StreamGeometry>
 </ResourceDictionary>

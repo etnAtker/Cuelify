@@ -9,7 +9,12 @@
     </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#006D66" />
+        <ColorPaletteResources x:Key="Dark" Accent="#007B71" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <StyleInclude Source="avares://Cuelify.Desktop/Design/Controls.axaml" />
   </Application.Styles>
 </Application>

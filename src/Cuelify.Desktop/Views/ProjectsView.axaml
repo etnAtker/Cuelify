@@ -1,9 +1,48 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Cuelify.Desktop.ViewModels" x:Class="Cuelify.Desktop.Views.ProjectsView" x:DataType="vm:MainWindowViewModel">
-  <Grid RowDefinitions="Auto,Auto,*" Margin="32,24">
-    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,20"><TextBlock Classes="title" Text="项目" /><Button Grid.Column="1" Content="新建项目…" Command="{Binding Workspace.NewProjectCommand}" IsEnabled="{Binding CanManageProject}" Classes="accent" /></Grid>
-    <ListBox Grid.Row="2" ItemsSource="{Binding Workspace.ProjectItems}" IsVisible="{Binding Workspace.HasProjects}" AutomationProperties.Name="项目列表">
-      <ListBox.ItemTemplate><DataTemplate x:DataType="vm:ProjectListItem"><Grid ColumnDefinitions="*,Auto" Margin="8,12"><StackPanel Spacing="8"><TextBlock Text="{Binding Name}" FontSize="18" FontWeight="SemiBold" /><TextBlock Text="{Binding Summary}" Classes="muted" /><TextBlock Text="{Binding Updated}" Classes="muted" FontSize="12" /></StackPanel><Button Grid.Column="1" Content="打开项目" VerticalAlignment="Center" Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Workspace.OpenProjectCommand}" CommandParameter="{Binding}" /></Grid></DataTemplate></ListBox.ItemTemplate>
-    </ListBox>
-    <StackPanel Grid.Row="2" IsVisible="{Binding ShowProjectEmptyState}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16"><TextBlock Text="从一个项目开始" FontSize="24" FontWeight="SemiBold" /><TextBlock Text="把需要生成字幕的音视频放在同一个项目中。" Classes="muted" /><Button Content="新建项目…" Command="{Binding Workspace.NewProjectCommand}" IsEnabled="{Binding CanManageProject}" Classes="accent" HorizontalAlignment="Center" /></StackPanel>
+  <Grid RowDefinitions="Auto,*" Margin="28,20">
+    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,20">
+      <TextBlock Classes="title" Text="项目" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Content="新建项目…" Command="{Binding Workspace.NewProjectCommand}"
+              IsVisible="{Binding Workspace.HasProjects}" IsEnabled="{Binding CanManageProject}" Classes="accent" />
+    </Grid>
+    <Border Grid.Row="1" Classes="panel" IsVisible="{Binding Workspace.HasProjects}">
+      <Grid RowDefinitions="Auto,*">
+        <Grid ColumnDefinitions="*,146,158" Margin="24,12">
+          <TextBlock Classes="caption" Text="项目名称与进度" />
+          <TextBlock Grid.Column="1" Classes="caption" Text="最近更新" />
+        </Grid>
+        <ListBox Grid.Row="1" ItemsSource="{Binding Workspace.ProjectItems}" AutomationProperties.Name="项目列表">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ProjectListItem">
+              <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}" Padding="12,14">
+                <Grid ColumnDefinitions="Auto,*,146,158">
+                  <PathIcon Data="{StaticResource Icon.Folder}" Width="22" Height="22" Margin="0,0,16,0" Foreground="{DynamicResource Brush.Accent}" />
+                  <StackPanel Grid.Column="1" Spacing="4" Margin="0,0,12,0">
+                    <TextBlock Classes="heading" Text="{Binding Name}" ToolTip.Tip="{Binding Name}" />
+                    <TextBlock Classes="muted" Text="{Binding Summary}" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" Text="{Binding Updated}" Classes="muted" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="打开项目"
+                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).Workspace.OpenProjectCommand}"
+                            CommandParameter="{Binding}" AutomationProperties.HelpText="{Binding Name}" />
+                    <Button Classes="danger" Content="删除…"
+                            IsEnabled="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).CanManageProject}"
+                            Command="{Binding $parent[UserControl].((vm:MainWindowViewModel)DataContext).DeleteProjectCommand}"
+                            CommandParameter="{Binding}" AutomationProperties.HelpText="{Binding Name}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Border>
+    <StackPanel Grid.Row="1" IsVisible="{Binding ShowProjectEmptyState}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+      <PathIcon Data="{StaticResource Icon.Caption}" Width="44" Height="44" Foreground="{DynamicResource Brush.Accent}" Margin="0,0,0,8" />
+      <TextBlock Text="创建第一个字幕项目" Classes="heading" HorizontalAlignment="Center" />
+      <TextBlock Text="新建项目后，添加音频或视频，识别并翻译字幕。" Classes="muted" />
+      <Button Content="新建项目…" Command="{Binding Workspace.NewProjectCommand}" IsEnabled="{Binding CanManageProject}" Classes="accent" HorizontalAlignment="Center" Margin="0,8,0,0" />
+    </StackPanel>
   </Grid>
 </UserControl>

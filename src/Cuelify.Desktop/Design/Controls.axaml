@@ -11,55 +11,121 @@
   <Style Selector="TextBlock.error"><Setter Property="Foreground" Value="{DynamicResource Brush.Error}" /><Setter Property="TextWrapping" Value="Wrap" /></Style>
   <Style Selector="Border.surface"><Setter Property="Background" Value="{DynamicResource Brush.Surface}" /><Setter Property="CornerRadius" Value="{StaticResource Radius.Surface}" /><Setter Property="Padding" Value="{StaticResource Inset.Section}" /></Style>
   <Style Selector="TextBox"><Setter Property="MinHeight" Value="36" /></Style>
-  <Style Selector="Button"><Setter Property="MinHeight" Value="36" /></Style>
+  <Style Selector="Button">
+    <Setter Property="MinHeight" Value="34" />
+    <!-- 使用下方跟随按钮圆角的双层焦点环，避免与默认矩形叠加。 -->
+    <Setter Property="FocusAdorner" Value="{x:Null}" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Padding" Value="12,5" />
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.ButtonBorder}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+  </Style>
+  <Style Selector="Button.quiet">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.danger">
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Error}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.DangerBorder}" />
+  </Style>
+  <Style Selector="Button:not(.accent):not(.danger):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.ButtonHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+  </Style>
+  <Style Selector="Button:not(.accent):not(.danger):pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.ButtonPressed}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+  </Style>
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.DangerHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Error}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Error}" />
+  </Style>
+  <Style Selector="Button.danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.DangerPressed}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Error}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Error}" />
+  </Style>
+  <Style Selector="Button.accent:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.OnAccent}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.accent:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.AccentHover}" />
+  </Style>
+  <Style Selector="Button.accent:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.AccentPressed}" />
+  </Style>
+  <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.ButtonDisabled}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Divider}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.ButtonDisabledText}" />
+  </Style>
+  <Style Selector="Button:focus-visible">
+    <Setter Property="ClipToBounds" Value="False" />
+  </Style>
+  <Style Selector="Button:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BoxShadow" Value="{DynamicResource ButtonFocusRing}" />
+  </Style>
+  <Style Selector="Border.panel">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Divider}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource Radius.Surface}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="ListBox">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
+  </Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Selected}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+  </Style>
+  <Style Selector="TextBlock.caption">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Muted}" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style Selector="TextBlock.heading">
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
   <Style Selector="Button.prompt-variable">
     <Setter Property="ToolTip.ShowDelay" Value="200" />
     <Setter Property="ToolTip.Placement" Value="Bottom" />
     <Setter Property="Padding" Value="8,4" />
-    <Setter Property="Background" Value="{DynamicResource Brush.Surface}" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Divider}" />
-    <Setter Property="BorderThickness" Value="1" />
   </Style>
   <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style>
   <Style Selector="TabItem"><Setter Property="FontSize" Value="14" /></Style>
   <Style Selector="Button.navigation">
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="MinHeight" Value="64" />
+    <Setter Property="MinHeight" Value="60" />
     <Setter Property="Padding" Value="4,8" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
   <Style Selector="Button.navigation.current">
-    <Setter Property="Background" Value="{DynamicResource Brush.Canvas}" />
+    <Setter Property="Background" Value="{DynamicResource Brush.Selected}" />
     <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
     <Setter Property="BorderThickness" Value="2,0,0,0" />
   </Style>
-  <Style Selector="Button.step">
-    <Setter Property="MinHeight" Value="44" />
-    <Setter Property="HorizontalContentAlignment" Value="Center" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Divider}" />
-    <Setter Property="BorderThickness" Value="0,0,0,2" />
-  </Style>
-  <Style Selector="Button.step.current">
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
-    <Setter Property="FontWeight" Value="SemiBold" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
-  </Style>
-  <Style Selector="Button.step:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Muted}" />
-  </Style>
-  <Style Selector="Button.step.current:disabled /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
-  </Style>
   <Style Selector="StackPanel.settings-form">
-    <Setter Property="MaxWidth" Value="720" />
+    <Setter Property="MaxWidth" Value="840" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
-    <Setter Property="Margin" Value="0,20,24,12" />
+    <Setter Property="Margin" Value="20,12,24,20" />
   </Style>
   <Style Selector="ProgressBar.operation-progress"><Setter Property="Height" Value="4" /><Setter Property="MinHeight" Value="4" /></Style>
 </Styles>
