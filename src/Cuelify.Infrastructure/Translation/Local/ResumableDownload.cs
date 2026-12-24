@@ -21,7 +21,10 @@ internal static class ResumableDownload
         if (expectedSize is { } completeSize && offset == completeSize) return;
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (offset > 0) request.Headers.Range = new RangeHeaderValue(offset, null);
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var timeout = TimeSpan.FromMinutes(2);
+        idle.CancelAfter(timeout);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, idle.Token);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == HttpStatusCode.PartialContent)
         {
@@ -40,7 +43,8 @@ internal static class ResumableDownload
         var lastReport = Environment.TickCount64;
         while (true)
         {
-            var count = await input.ReadAsync(buffer, token);
+            idle.CancelAfter(timeout);
+            var count = await input.ReadAsync(buffer, idle.Token);
             if (count == 0) break;
             await output.WriteAsync(buffer.AsMemory(0, count), token);
             received += count;
