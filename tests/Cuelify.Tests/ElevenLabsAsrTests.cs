@@ -35,8 +35,10 @@ public sealed class ElevenLabsAsrTests
         Assert.Equal(2, transcript.Words.Count);
     }
 
-    [Fact]
-    public async Task SendsOfficialMultipartAndPreservesLocalWordTimes()
+    [Theory]
+    [InlineData("scribe_v3")]
+    [InlineData("scribe_v2")]
+    public async Task SendsOfficialMultipartAndPreservesLocalWordTimes(string model)
     {
         var file = Path.GetTempFileName();
         try
@@ -55,7 +57,7 @@ public sealed class ElevenLabsAsrTests
                     if (name == "file") Assert.Equal(new byte[] { 1, 2, 3, 4 }, await part.ReadAsByteArrayAsync(ct));
                     else fields[name] = await part.ReadAsStringAsync(ct);
                 }
-                Assert.Equal("scribe_v2", fields["model_id"]);
+                Assert.Equal(model, fields["model_id"]);
                 Assert.Equal("word", fields["timestamps_granularity"]);
                 Assert.Equal("false", fields["diarize"]);
                 Assert.Equal("false", fields["use_multi_channel"]);
@@ -65,7 +67,7 @@ public sealed class ElevenLabsAsrTests
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(ResponseJson) };
             });
             using var http = new HttpClient(handler);
-            var result = await new ElevenLabsAsrClient(http, () => FakeKey, new() { LanguageCode = "en" }).TranscribeAsync(file, CancellationToken.None);
+            var result = await new ElevenLabsAsrClient(http, () => FakeKey, new() { LanguageCode = "en", ModelId = model }).TranscribeAsync(file, CancellationToken.None);
             Assert.Equal("en", result.LanguageCode);
             Assert.Equal(2, result.Words.Count);
             Assert.Equal("Hello", result.Words[0].Text);

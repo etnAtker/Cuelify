@@ -2,7 +2,7 @@ namespace Cuelify.Infrastructure.Speech;
 
 public record AsrOptions
 {
-    public string ModelId { get; init; } = "scribe_v2";
+    public string ModelId { get; init; } = "scribe_v3";
     public string? LanguageCode { get; init; }
     public string FileFormat { get; init; } = "other";
     public long MaximumUploadBytes { get; init; } = 2_900_000_000;
