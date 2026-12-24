@@ -4,12 +4,23 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
+    <CuelifyDistDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../dist'))</CuelifyDistDir>
+    <PublishDir>$(CuelifyDistDir)$(RuntimeIdentifier)\</PublishDir>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <PublishTrimmed>false</PublishTrimmed>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Win32" Version="11.3.12" />
@@ -17,14 +28,37 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.12" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <ProjectReference Include="../Cuelify.Infrastructure/Cuelify.Infrastructure.csproj" />
-    <Content Include="../../assets/vad/silero_vad.onnx" Link="Assets/silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../../assets/vad/silero_vad.onnx')" />
-    <Content Include="../../README.md" Link="README.md" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../docs/*.md" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="../../licenses/*" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../assets/vad/silero_vad.onnx" Link="Assets/silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('../../assets/vad/silero_vad.onnx')" />
+    <Content Include="../../README.md" Link="README.md" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="../../THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="../../docs/*.md" Link="docs/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="../../licenses/*" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <Target Name="CuelifyCheckVadForPublish" BeforeTargets="PrepareForPublish">
     <Error Condition="!Exists('../../assets/vad/silero_vad.onnx')" Text="缺少仓库资源 assets/vad/silero_vad.onnx，请恢复该固定 Silero 资源。" />
+  </Target>
+  <Target Name="CuelifyPublishNativeLibraries" AfterTargets="PrepareForBundle">
+    <!-- 增量发布可能跳过打包，提前将原生 DLL 放入独立复制清单。
+         ONNX 的复制项不带 NuGet AssetType，因此同时按文件名识别。 -->
+    <ItemGroup>
+      <_NativeLibrary Include="@(FilesToBundle)"
+                      Condition="'%(FilesToBundle.Extension)' == '.dll' and
+                                 ('%(FilesToBundle.AssetType)' == 'native' or
+                                  '%(FilesToBundle.Filename)' == 'onnxruntime' or
+                                  '%(FilesToBundle.Filename)' == 'onnxruntime_providers_shared')" />
+      <FilesToBundle Remove="@(_NativeLibrary)" />
+      <FilesToBundle Remove="@(FilesToBundle)" Condition="'%(FilesToBundle.Extension)' == '.lib'" />
+      <ResolvedFileToPublish Include="@(_NativeLibrary)" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CuelifyZipRelease" AfterTargets="Publish"
+          Condition="'$(PublishDir)' == '$(CuelifyDistDir)$(RuntimeIdentifier)\'">
+    <!-- 只打包本次发布清单中的文件，避免把目录中遗留的配置或其他文件带进 ZIP。 -->
+    <ItemGroup>
+      <_UnexpectedFile Include="$(PublishDir)**/*" Exclude="$(PublishedSingleFilePath);@(ResolvedFileToPublish->'$(PublishDir)%(RelativePath)')" />
+    </ItemGroup>
+    <Error Condition="'@(_UnexpectedFile)' != ''" Text="发布目录含有清单外文件，请检查并清理后重试：@(_UnexpectedFile)" />
+    <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(CuelifyDistDir)$(RuntimeIdentifier).zip" Overwrite="true" />
   </Target>
 </Project>

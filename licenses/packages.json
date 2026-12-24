@@ -172,12 +172,12 @@
     ]
   },
   {
-    "Package": "Microsoft.NETCore.App.Runtime.win-x64/10.0.9",
+    "Package": "Microsoft.NETCore.App.Runtime.win-x64/10.0.11",
     "License": "MIT",
     "Authors": "Microsoft",
     "Copyright": "© Microsoft Corporation. All rights reserved.",
     "Source": "https://github.com/dotnet/dotnet",
-    "Commit": "901ca941248413c79832d2fdbd709da0c4386353",
+    "Commit": "e2f47b0110ed922f21a1522da67279133ce28f32",
     "LicenseFiles": [
       "Microsoft.Bcl.AsyncInterfaces-NuGet-THIRD-PARTY-NOTICES.txt",
       "Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt"

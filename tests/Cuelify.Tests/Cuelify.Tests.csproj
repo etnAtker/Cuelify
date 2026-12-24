@@ -15,6 +15,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <None Include="../../assets/vad/silero_vad.onnx" Link="Assets/silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Cuelify.Infrastructure/Cuelify.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

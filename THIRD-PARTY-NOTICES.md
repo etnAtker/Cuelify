@@ -19,7 +19,7 @@ Cuelify 使用下列第三方组件。独立许可和第三方声明全文保存
 | SkiaSharp/2.88.9 | © Microsoft Corporation. All rights reserved. | [HarfBuzzSharp-NuGet-LICENSE.txt](licenses/HarfBuzzSharp-NuGet-LICENSE.txt)<br>[HarfBuzzSharp.NativeAssets.Win32-NuGet-THIRD-PARTY-NOTICES.txt](licenses/HarfBuzzSharp.NativeAssets.Win32-NuGet-THIRD-PARTY-NOTICES.txt) |
 | SkiaSharp.NativeAssets.Win32/2.88.9 | © Microsoft Corporation. All rights reserved. | [HarfBuzzSharp-NuGet-LICENSE.txt](licenses/HarfBuzzSharp-NuGet-LICENSE.txt)<br>[HarfBuzzSharp.NativeAssets.Win32-NuGet-THIRD-PARTY-NOTICES.txt](licenses/HarfBuzzSharp.NativeAssets.Win32-NuGet-THIRD-PARTY-NOTICES.txt) |
 | System.Numerics.Tensors/9.0.0 | © Microsoft Corporation. All rights reserved. | [Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt](licenses/Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt)<br>[System.Numerics.Tensors-NuGet-THIRD-PARTY-NOTICES.txt](licenses/System.Numerics.Tensors-NuGet-THIRD-PARTY-NOTICES.txt) |
-| Microsoft.NETCore.App.Runtime.win-x64/10.0.9 | © Microsoft Corporation. All rights reserved. | [Microsoft.Bcl.AsyncInterfaces-NuGet-THIRD-PARTY-NOTICES.txt](licenses/Microsoft.Bcl.AsyncInterfaces-NuGet-THIRD-PARTY-NOTICES.txt)<br>[Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt](licenses/Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt) |
+| Microsoft.NETCore.App.Runtime.win-x64/10.0.11 | © Microsoft Corporation. All rights reserved. | [Microsoft.Bcl.AsyncInterfaces-NuGet-THIRD-PARTY-NOTICES.txt](licenses/Microsoft.Bcl.AsyncInterfaces-NuGet-THIRD-PARTY-NOTICES.txt)<br>[Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt](licenses/Microsoft.NETCore.App.Runtime.win-x64-NuGet-LICENSE.txt) |
 
 ## 上游许可与资源
 

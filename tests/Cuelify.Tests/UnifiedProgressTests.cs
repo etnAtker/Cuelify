@@ -21,7 +21,7 @@ public sealed class UnifiedProgressTests
         using var directory = new TestDirectory(); var input = await NativeMediaTests.Fixture(directory);
         var audio = NativeMediaTests.Processor(); var info = await audio.ProbeAsync(input, CancellationToken.None);
         var prepared = await audio.PrepareAsync(input, info, directory.File("audio.pcm"), CancellationToken.None);
-        var modelPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../assets/vad/silero_vad.onnx"));
+        var modelPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets/silero_vad.onnx"));
         var vad = new SileroVoiceActivityDetector(modelPath); var reports = new List<StageWorkProgress>();
         await using var pcm = File.OpenRead(prepared.PcmPath);
         await vad.DetectAsync(pcm, CancellationToken.None, new InlineProgress<StageWorkProgress>(reports.Add));
