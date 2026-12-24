@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Cuelify.Core.Subtitles;
 
@@ -56,7 +55,6 @@ public static class PromptPresets
 
 public sealed class PromptBuilder
 {
-    private static readonly JsonSerializerOptions PromptJsonOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly Regex Variable = new(@"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", RegexOptions.CultureInvariant);
     public static IReadOnlyList<string> Variables { get; } = ["source_language", "target_language", "target_style", "context_before", "context_after", "cues_json", "source_text"];
 
@@ -92,23 +90,23 @@ public sealed class PromptBuilder
     {
         if (cues.Count == 0 || (profile.OutputFormat == TranslationOutputFormat.PlainText && cues.Count != 1))
             throw new ArgumentException("请求字幕条数与输出协议不符。");
-        var contextItems = context.TakeLast(settings.ContextCues).Select(cue => new { Source = cue.SourceText, Translation = cue.TranslatedText }).ToList();
+        var contextItems = context.TakeLast(settings.ContextCues).Select(cue => new PromptContextRow(cue.SourceText, cue.TranslatedText)).ToList();
         var followingItems = (following ?? []).Take(settings.FollowingContextCues).Select(cue => cue with { TranslatedText = null }).ToList();
-        var contextJson = JsonSerializer.Serialize(contextItems, PromptJsonOptions);
-        var followingJson = JsonSerializer.Serialize(followingItems.Select(cue => new { Source = cue.SourceText }), PromptJsonOptions);
+        var contextJson = JsonSerializer.Serialize(contextItems, TranslationJson.Prompt.ListPromptContextRow);
+        var followingJson = JsonSerializer.Serialize(followingItems.Select(cue => new FollowingRow(cue.SourceText)).ToArray(), TranslationJson.Prompt.FollowingRowArray);
         while (contextJson.Length + followingJson.Length > settings.MaximumContextCharacters && (contextItems.Count > 0 || followingItems.Count > 0))
         {
             if (contextItems.Count > followingItems.Count) contextItems.RemoveAt(0);
             else followingItems.RemoveAt(followingItems.Count - 1);
-            contextJson = JsonSerializer.Serialize(contextItems, PromptJsonOptions);
-            followingJson = JsonSerializer.Serialize(followingItems.Select(cue => new { Source = cue.SourceText }), PromptJsonOptions);
+            contextJson = JsonSerializer.Serialize(contextItems, TranslationJson.Prompt.ListPromptContextRow);
+            followingJson = JsonSerializer.Serialize(followingItems.Select(cue => new FollowingRow(cue.SourceText)).ToArray(), TranslationJson.Prompt.FollowingRowArray);
         }
         var values = new Dictionary<string, string>
         {
             ["source_language"] = settings.SourceLanguage, ["target_language"] = settings.TargetLanguage,
             ["target_style"] = settings.TargetStyle, ["context_before"] = contextItems.Count == 0 ? "（无）" : contextJson,
             ["context_after"] = followingItems.Count == 0 ? "（无）" : followingJson,
-            ["cues_json"] = JsonSerializer.Serialize(cues.ToDictionary(cue => cue.Id, cue => cue.SourceText), PromptJsonOptions),
+            ["cues_json"] = JsonSerializer.Serialize(cues.ToDictionary(cue => cue.Id, cue => cue.SourceText), TranslationJson.Prompt.DictionaryStringString),
             ["source_text"] = string.Join('\n', cues.Select(cue => cue.SourceText))
         };
         // 单次替换：原文中的花括号/变量名不会被二次解释。
@@ -120,7 +118,7 @@ public sealed class PromptBuilder
             user += $"\n字幕显示要求：每条译文最多 {maximum} 字符，语言为 {settings.TargetLanguage}。忠实保留事实、否定和人物关系，填充词可适度精简。" +
                 (profile.BatchTranslation ? "仅输出输入 ID 到译文字符串的 JSON，必须保留全部 ID。" : "仅输出当前字幕译文。");
         if (profile.ReadingCharactersPerSecond is { } cps)
-            user += $"\n阅读速度目标为每秒 {cps} 字。字幕显示时长：" + JsonSerializer.Serialize(cues.Select(c => new { c.Id, Seconds = (c.End - c.Start).TotalSeconds }), PromptJsonOptions);
+            user += $"\n阅读速度目标为每秒 {cps} 字。字幕显示时长：" + JsonSerializer.Serialize(cues.Select(c => new CueDuration(c.Id, (c.End - c.Start).TotalSeconds)).ToArray(), TranslationJson.Prompt.CueDurationArray);
         messages.Add(new("user", user));
         return new(cues, messages)
         {

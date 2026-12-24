@@ -14,8 +14,8 @@ public sealed partial class SubtitlePipelineOrchestrator
     {
         settings.Validate();
         PipelinePromptBuilder.ValidateInput(words, profile);
-        var identity = AtomicFile.Hash(new { engine.CacheIdentity, Profile = profile.SegmentationIdentity,
-            settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle, Words = words, Duration = duration, Schema = "segmentation-texts-v1" });
+        var identity = AtomicFile.Hash(new SegmentationCache(engine.CacheIdentity, profile.SegmentationIdentity,
+            settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle, words, duration, "segmentation-texts-v1"));
         var directory = Path.Combine(cacheRoot, identity); Directory.CreateDirectory(directory);
         await using var jobLock = new FileStream(Path.Combine(directory, "pipeline.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var accepted = new List<SourceWordRange>(); var next = 0; var calls = 0; var hits = 0; var pending = 0;
@@ -46,7 +46,7 @@ public sealed partial class SubtitlePipelineOrchestrator
         async Task<(PipelineWordBlock Block, IReadOnlyList<SourceWordRange> Ranges)> Process(PipelineWordBlock block)
         {
             var request = PipelinePromptBuilder.Build(words, block, profile, settings);
-            var unit = "block-" + AtomicFile.Hash(new { request.Messages, request.Parameters, request.OutputContract }) + ".json";
+            var unit = "block-" + AtomicFile.Hash(new LogicalRequest(request.Messages, request.Parameters, request.OutputContract)) + ".json";
             var path = Path.Combine(directory, unit);
             var reduced = await Read<ReducedBlock>(unit + ".capacity.json");
             if (reduced is not null)
@@ -102,8 +102,8 @@ public sealed partial class SubtitlePipelineOrchestrator
                     }
                     TranslationResponse? response = null;
                     // 缓存读取故障不是模型校验失败，不应消耗生成重试或触发整块付费回退。
-                    var repairPath = repair is null ? null : Path.Combine(directory, "repair-" + AtomicFile.Hash(new
-                        { request.Messages, request.Parameters, request.OutputContract, Strategy = "optimized-retry-v1" }) + ".json");
+                    var repairPath = repair is null ? null : Path.Combine(directory, "repair-" + AtomicFile.Hash(new RepairRequest(
+                        request.Messages, request.Parameters, request.OutputContract, "optimized-retry-v1")) + ".json");
                     if (repairPath is not null)
                     {
                         var localCache = await AtomicFile.ReadJsonAsync<CachedStage>(repairPath, token);
@@ -127,7 +127,7 @@ public sealed partial class SubtitlePipelineOrchestrator
                         if (repair is not null)
                         {
                             request.OutputContract!.ParseRanges(response.Content);
-                            await AtomicFile.WriteJsonAsync(repairPath!, new CachedStage(response.Content, response.Audit?.Id ?? "", audit?.DirectoryPath ?? ""), CancellationToken.None);
+                            await AtomicFile.WriteJsonAsync(repairPath!, new CachedStage(response.Content, response.Audit?.Id ?? "", audit is null ? "" : "."), CancellationToken.None);
                             candidate = SegmentationRetryRequests.Merge(candidate!, repair.Index, response.Content);
                             var combined = original.OutputContract!.InspectRanges(candidate);
                             if (response.Audit is not null) await response.Audit.ValidationAsync("局部已接受",
@@ -136,7 +136,7 @@ public sealed partial class SubtitlePipelineOrchestrator
                         else candidate = response.Content;
                         var parsed = original.OutputContract!.ParseRanges(candidate);
                         if (response.Audit is not null) await response.Audit.ValidationAsync("已接受", "完整原文、连续词范围和时长均通过校验。", candidate);
-                        await AtomicFile.WriteJsonAsync(path, new CachedStage(candidate, response.Audit?.Id ?? "", audit?.DirectoryPath ?? ""), CancellationToken.None);
+                        await AtomicFile.WriteJsonAsync(path, new CachedStage(candidate, response.Audit?.Id ?? "", audit is null ? "" : "."), CancellationToken.None);
                         if (File.Exists(path + ".failed")) File.Delete(path + ".failed");
                         Report(unit, ProcessingState.Completed); return (block, parsed);
                     }
@@ -192,5 +192,5 @@ public sealed partial class SubtitlePipelineOrchestrator
             return cached;
         }
     }
-    private sealed record ReducedBlock(int Last);
+    internal sealed record ReducedBlock(int Last);
 }

@@ -150,7 +150,7 @@ public static class CloudRequestBuilder
     {
         var body = Build(options, [new("user", "（配置签名，不发送）")], thinking);
         body.Remove("messages");
-        return AtomicFile.Hash(new { Provider = thinking is null ? "openai-compatible" : "deepseek-official", Endpoint = options.Endpoint().AbsoluteUri, Body = body });
+        return AtomicFile.Hash(new CloudIdentity(thinking is null ? "openai-compatible" : "deepseek-official", options.Endpoint().AbsoluteUri, body));
     }
     private static void Add(JsonObject body, string name, double? value) { if (value is { } number) body[name] = number; }
 }

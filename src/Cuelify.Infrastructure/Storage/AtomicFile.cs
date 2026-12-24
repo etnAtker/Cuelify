@@ -1,23 +1,35 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using Cuelify.Core.Speech;
+using Cuelify.Core.Subtitles;
+using Cuelify.Core.Translation;
 
 namespace Cuelify.Infrastructure.Storage;
 
 public static class AtomicFile
 {
-    public static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
-    public static async Task<T?> ReadJsonAsync<T>(string path, CancellationToken cancellationToken) where T : class
+    public static async Task<T?> ReadJsonAsync<T>(string path, CancellationToken cancellationToken, T? defaults = null) where T : class
     {
         if (!File.Exists(path)) return null;
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        try { return await JsonSerializer.DeserializeAsync<T>(input, JsonOptions, cancellationToken) ?? throw new InvalidDataException("缓存为空。"); }
+        try
+        {
+            var type = StorageJson.Files.For<T>();
+            if (defaults is null)
+                return await JsonSerializer.DeserializeAsync(input, type, cancellationToken) ?? throw new InvalidDataException("缓存为空。");
+            if (await JsonNode.ParseAsync(input, cancellationToken: cancellationToken) is not JsonObject node)
+                throw new InvalidDataException("缓存不是 JSON 对象。");
+            JsonDefaults.FillMissing(node, defaults, type);
+            return node.Deserialize(type) ?? throw new InvalidDataException("缓存为空。");
+        }
         catch (JsonException) { throw new InvalidDataException($"缓存 JSON 损坏：{Path.GetFileName(path)}。请检查该作业缓存，避免意外重复计费。"); }
     }
 
-    public static Task WriteJsonAsync<T>(string path, T value, CancellationToken cancellationToken) =>
-        WriteAsync(path, stream => JsonSerializer.SerializeAsync(stream, value, JsonOptions, cancellationToken), true, cancellationToken);
+    public static Task WriteJsonAsync<T>(string path, T value, CancellationToken cancellationToken, JsonTypeInfo<T>? typeInfo = null) =>
+        WriteAsync(path, stream => JsonSerializer.SerializeAsync(stream, value, typeInfo ?? StorageJson.Files.For<T>(), cancellationToken), true, cancellationToken);
 
     public static Task WriteTextAsync(string path, string text, bool overwrite, CancellationToken cancellationToken) =>
         WriteAsync(path, async stream =>
@@ -46,7 +58,11 @@ public static class AtomicFile
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    public static string Hash<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    public static string Hash<T>(T value, JsonTypeInfo<T>? typeInfo = null) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, typeInfo ?? StorageJson.Default.For<T>())));
+
+    public static string HashCues(IReadOnlyList<SubtitleCue> cues, IReadOnlyList<SourceWordRange> ranges) => Hash(new CueOutput(cues, ranges));
+    public static string HashWords(IReadOnlyList<WordToken> words, TimeSpan duration) => Hash(new WordOutput(words, duration));
     public static async Task<string> HashFileAsync(string path, CancellationToken cancellationToken, IProgress<Cuelify.Core.Projects.StageWorkProgress>? progress = null)
     {
         await using var file = File.OpenRead(path);

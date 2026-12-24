@@ -33,7 +33,7 @@ public static class SegmentationRetryRequests
         var rows = whole.RootElement.GetProperty("texts").EnumerateArray().Select(row => row.GetString()!).ToList();
         rows.RemoveAt(index);
         rows.InsertRange(index, part.RootElement.GetProperty("texts").EnumerateArray().Select(row => row.GetString()!));
-        return JsonSerializer.Serialize(new { texts = rows });
+        return JsonSerializer.Serialize(new SegmentationTexts(rows), TranslationJson.Default.SegmentationTexts);
     }
 
     private static string Feedback(SegmentationIssue issue) =>

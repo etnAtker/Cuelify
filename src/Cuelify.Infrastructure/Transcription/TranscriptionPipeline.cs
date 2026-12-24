@@ -93,9 +93,9 @@ public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoice
                 try
                 {
                     progress?.Report(new("Transcribing", chunk.Index, chunks.Length));
-                    var cacheKey = AtomicFile.Hash(new { Sha256 = prepared.AudioSha256, chunk.Start, chunk.End, asrCacheNamespace,
-                        asrOptions.ModelId, asrOptions.LanguageCode, asrOptions.FileFormat, Protocol = "scribe-words-v1" });
-                    if (asrOptions.ExecutionIdentity.Length > 0) cacheKey = AtomicFile.Hash(new { cacheKey, asrOptions.ExecutionIdentity });
+                    var cacheKey = AtomicFile.Hash(new AsrIdentity(prepared.AudioSha256, chunk.Start, chunk.End, asrCacheNamespace,
+                        asrOptions.ModelId, asrOptions.LanguageCode, asrOptions.FileFormat, "scribe-words-v1"));
+                    if (asrOptions.ExecutionIdentity.Length > 0) cacheKey = AtomicFile.Hash(new AsrExecution(cacheKey, asrOptions.ExecutionIdentity));
                     var path = Path.Combine(directory, $"asr-{cacheKey}.json");
                     var cached = await AtomicFile.ReadJsonAsync<AsrTranscript>(path, cancellationToken);
                     if (cached is null && reuseShared && workDirectory is not null)
@@ -125,6 +125,8 @@ public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoice
                             _ = WordTimelineMerger.ToGlobal(new(chunk, transcript));
                             // 已收齐且通过校验的付费结果，即使此时用户取消，也先原子保存。
                             await AtomicFile.WriteJsonAsync(path, transcript, CancellationToken.None);
+                            if (workDirectory is not null && reuseShared)
+                                await AtomicFile.WriteJsonAsync(Path.Combine(_cacheRoot, jobId, Path.GetFileName(path)), transcript, CancellationToken.None);
                             transcripts[chunk.Index] = new(chunk, transcript);
                             progress?.Report(new("Transcribing", chunk.Index, chunks.Length, ProcessingState.Completed));
                             return;
@@ -162,14 +164,14 @@ public sealed class TranscriptionPipeline(IAudioProcessor audioProcessor, IVoice
                 await AtomicFile.WriteJsonAsync(Path.Combine(directory, "result.json"), new TranscriptionResult(jobId, prepared.Duration,
                     chunks, partialWords, [], requests, hits, ""), CancellationToken.None);
             }
-            await AtomicFile.WriteJsonAsync(statusPath, new { Stage = cancellationToken.IsCancellationRequested ? "Cancelled" : "Failed",
-                Category = FailureCategory(exception), FailedChunks = failures.OrderBy(item => item.Key).ToArray(), AsrRequests = requests, CacheHits = hits }, CancellationToken.None);
+            await AtomicFile.WriteJsonAsync(statusPath, new RecognitionFailure(cancellationToken.IsCancellationRequested ? "Cancelled" : "Failed",
+                FailureCategory(exception), failures.OrderBy(item => item.Key).ToArray(), requests, hits), CancellationToken.None);
             throw;
         }
 
         async Task Status(string stage)
         {
-            await AtomicFile.WriteJsonAsync(statusPath, new { Stage = stage, AsrRequests = requests, CacheHits = hits }, cancellationToken);
+            await AtomicFile.WriteJsonAsync(statusPath, new RecognitionStatus(stage, requests, hits), cancellationToken);
             progress?.Report(new(stage));
         }
     }

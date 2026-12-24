@@ -31,12 +31,10 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
         _ = SrtSerializer.SerializeSource(cues); // 付费前校验输入 ID、顺序及时间戳。
         var indices = cues.Select((cue, index) => (cue.Id, index)).ToDictionary(item => item.Id, item => item.index, StringComparer.Ordinal);
         if (forceCueIds?.Any(id => !indices.ContainsKey(id)) == true) throw new ArgumentException("定向重翻包含未知 cue ID。");
-        if (previousCues is not null && (previousCues.Count != cues.Count || previousCues.Where((cue, index) =>
-            cue.Id != cues[index].Id || cue.Start != cues[index].Start || cue.End != cues[index].End || cue.SourceText != cues[index].SourceText).Any()))
-            throw new InvalidDataException("已有译文与输入字幕不一致。");
+        if (previousCues is not null) ValidateTimeline(cues, previousCues);
         var seed = previousCues?.ToDictionary(c => c.Id);
-        var identity = AtomicFile.Hash(new { engine.CacheIdentity, Prompt = profile.ExecutionIdentity, settings.BatchSize, settings.MaximumBatchCharacters, settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle, settings.ContextCues, settings.FollowingContextCues, settings.MaximumContextCharacters,
-            Input = cues.Select(cue => new { cue.Id, cue.Start, cue.End, cue.SourceText }).ToArray(), Schema = "translation-v3" });
+        var identity = AtomicFile.Hash(new TranslationCache(engine.CacheIdentity, profile.ExecutionIdentity, settings.BatchSize, settings.MaximumBatchCharacters, settings.SourceLanguage, settings.TargetLanguage, settings.TargetStyle, settings.ContextCues, settings.FollowingContextCues, settings.MaximumContextCharacters,
+            cues.Select(cue => new SourceCue(cue.Id, cue.Start, cue.End, cue.SourceText)).ToArray(), "translation-v3"));
         var directory = Path.Combine(_cacheRoot, identity);
         Directory.CreateDirectory(directory);
         await using var jobLock = new FileStream(Path.Combine(directory, "translation.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
@@ -122,13 +120,13 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
             snapshot.Take(indices[cue.Id]).TakeLast(settings.ContextCues).ToArray();
         IReadOnlyList<SubtitleCue> Following(IReadOnlyList<SubtitleCue> batch, IReadOnlyList<SubtitleCue> snapshot) =>
             snapshot.Skip(indices[batch[^1].Id] + 1).Take(settings.FollowingContextCues).Select(cue => cue with { TranslatedText = null }).ToArray();
-        string RequestPath(TranslationRequest request) => Path.Combine(directory, "batch-" + AtomicFile.Hash(new { request.Cues, request.Messages, request.Parameters, request.OutputContract }) + ".json");
+        string RequestPath(TranslationRequest request) => Path.Combine(directory, "batch-" + AtomicFile.Hash(new BatchRequest(request.Cues, request.Messages, request.Parameters, request.OutputContract)) + ".json");
         bool Forced(string id) => forceCueIds?.Contains(id) == true;
         string Layout(string text) => profile.LineCharacters is { } width ? PipelineDisplay.Wrap(text, width) : text;
         IReadOnlyList<SubtitleCue> DisplayCues() => cues.Select(c => c with
         { TranslatedText = translations.TryGetValue(c.Id, out var text) ? preserved.ContainsKey(c.Id) ? text : Layout(text) : null }).ToArray();
         string Candidate(IReadOnlyDictionary<string, string> values) => System.Text.Json.JsonSerializer.Serialize(
-            values.ToDictionary(item => item.Key, item => Layout(item.Value)));
+            values.ToDictionary(item => item.Key, item => Layout(item.Value)), StorageJson.Default.DictionaryStringString);
 
         async Task ProcessAndReport(IReadOnlyList<SubtitleCue> batch, IReadOnlyList<SubtitleCue> snapshot)
         {
@@ -151,7 +149,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
             foreach (var item in accepted) translations[item.Key] = item.Value;
             if (accepted.Count > 0 && audit is not null) await audit.CacheAsync(engine, request, Path.GetFileName(path),
                 File.Exists(path) ? path : Path.Combine(fallbackCacheRoot ?? directory, identity, Path.GetFileName(path)),
-                System.Text.Json.JsonSerializer.Serialize(accepted), accepted.Keys.ToArray(),
+                System.Text.Json.JsonSerializer.Serialize(accepted, StorageJson.Default.DictionaryStringString), accepted.Keys.ToArray(),
                 origins: accepted.Keys.Where(origins.ContainsKey).Select(id => origins[id]).Distinct().ToArray(), candidate: Candidate(accepted));
             Interlocked.Add(ref hits, accepted.Count);
             if (forceCueIds is null && seed is not null)
@@ -181,7 +179,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                         aligned.FailedIds.Count == 0 ? "译文和 ID 均通过校验；排版结果见程序候选。" : "缺失或无效字幕将单独补翻。",
                         candidate: Candidate(aligned.Translations), acceptedIds: aligned.Translations.Keys.ToArray());
                     foreach (var id in aligned.Translations.Keys)
-                        if (response.Audit is not null && audit is not null) origins[id] = new(audit.DirectoryPath, response.Audit.Id);
+                        if (response.Audit is not null && audit is not null) origins[id] = new(".", response.Audit.Id);
                     foreach (var item in aligned.Translations) { accepted[item.Key] = item.Value; translations[item.Key] = item.Value; }
                     await AtomicFile.WriteJsonAsync(path, Cached(accepted), CancellationToken.None);
                     pending = batch.Where(cue => !accepted.ContainsKey(cue.Id)).ToArray();
@@ -236,7 +234,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                 {
                     if (audit is not null) await audit.CacheAsync(engine, request, Path.GetFileName(path),
                         File.Exists(path) ? path : Path.Combine(fallbackCacheRoot ?? directory, identity, Path.GetFileName(path)),
-                        System.Text.Json.JsonSerializer.Serialize(cache), [cue.Id],
+                        System.Text.Json.JsonSerializer.Serialize(cache, StorageJson.Default.DictionaryStringString), [cue.Id],
                         origins: origins.TryGetValue(cue.Id, out var origin) ? [origin] : [], candidate: Candidate(cache));
                     translations[cue.Id] = text; Interlocked.Increment(ref hits); return;
                 }
@@ -260,7 +258,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
                         if (response.Audit is not null) await response.Audit.ValidationAsync("已接受", "译文和 ID 均通过校验；排版结果见程序候选。",
                             candidate: Candidate(aligned.Translations), acceptedIds: [cue.Id]);
                         evidence[cue.Id] = response.Audit?.Id ?? "";
-                        if (response.Audit is not null && audit is not null) origins[cue.Id] = new(audit.DirectoryPath, response.Audit.Id);
+                        if (response.Audit is not null && audit is not null) origins[cue.Id] = new(".", response.Audit.Id);
                         await AtomicFile.WriteJsonAsync(path, Cached(new Dictionary<string, string> { [cue.Id] = text }), CancellationToken.None);
                         translations[cue.Id] = text;
                         failures.TryRemove(cue.Id, out _);
@@ -324,7 +322,7 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
         CachedTranslations Cached(Dictionary<string, string> values) => new(values,
             values.Keys.Where(origins.ContainsKey).ToDictionary(id => id, id => origins[id]));
         Task Status(string stage, CancellationToken token) => AtomicFile.WriteJsonAsync(Path.Combine(directory, "status.json"),
-            new { Stage = stage, EngineCalls = calls, CacheHits = hits, Failures = failures.OrderBy(item => item.Key).ToArray() }, token);
+            new TranslationStatus(stage, calls, hits, failures.OrderBy(item => item.Key).ToArray()), token);
         GenerationOutputContract Contract(IReadOnlyList<SubtitleCue> expected) => new()
         { Kind = GenerationOutputKind.Translation, Format = profile.OutputFormat, CueIds = expected.Select(c => c.Id).ToArray(), MaximumTextCharacters = profile.MaximumTextCharacters };
         bool Valid(string? text) => Contract([]).IsValidText(text);
@@ -337,6 +335,13 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
         settings.Validate();
         return PlanValidated(cues, settings);
     }
+    public static void ValidateTimeline(IReadOnlyList<SubtitleCue> source, IReadOnlyList<SubtitleCue> translated)
+    {
+        if (translated.Count != source.Count || translated.Where((cue, index) =>
+            cue.Id != source[index].Id || cue.Start != source[index].Start || cue.End != source[index].End || cue.SourceText != source[index].SourceText).Any())
+            throw new InvalidDataException("已有译文与输入字幕不一致。");
+    }
+
     private static IReadOnlyList<IReadOnlyList<SubtitleCue>> PlanValidated(IReadOnlyList<SubtitleCue> cues, TranslationSettings settings)
     {
         var result = new List<IReadOnlyList<SubtitleCue>>();
@@ -365,5 +370,5 @@ public sealed class TranslationOrchestrator(ITranslationEngine engine, string? c
         InvalidOperationException => "配置或凭据无效", HttpRequestException => "网络失败", TimeoutException => "请求超时",
         OperationCanceledException => "取消", _ => "翻译处理失败"
     };
-    private sealed record CachedTranslations(Dictionary<string, string> Translations, Dictionary<string, GenerationAuditReference>? Origins = null);
+    internal sealed record CachedTranslations(Dictionary<string, string> Translations, Dictionary<string, GenerationAuditReference>? Origins = null);
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cuelify.Core.Subtitles;
 using Cuelify.Core.Translation;
 using Cuelify.Infrastructure.Translation;
@@ -19,7 +20,7 @@ public sealed class TranslationPromptTests
         var request = new PromptBuilder().Build(PromptPresets.BatchSubtitles, new(), [cue], []);
         var user = request.Messages[^1].Content;
         var json = user[(user.LastIndexOf('\n') + 1)..];
-        Assert.Equal(cue.SourceText, JsonSerializer.Deserialize<Dictionary<string, string>>(json)![cue.Id]);
+        Assert.Equal(cue.SourceText, JsonElement.Parse(json).GetProperty(cue.Id).GetString());
         Assert.Contains("翻译为中文", request.Messages[0].Content);
     }
 
@@ -53,6 +54,25 @@ public sealed class TranslationPromptTests
     [InlineData("Only context {context_before}")]
     public void UnknownOrMissingSourceVariableIsRejected(string user) => Assert.Throws<ArgumentException>(() =>
         PromptBuilder.Validate(PromptPresets.BatchSubtitles with { UserTemplate = user }));
+
+    [Fact]
+    public async Task LegacyPromptAndTranslationRecoverMissingFields()
+    {
+        using var directory = new TestDirectory();
+        var path = directory.File("legacy.json");
+        await File.WriteAllTextAsync(path, """
+            {"Name":"旧模板","SystemTemplate":"","UserTemplate":"翻译 {cues_json}","BatchTranslation":true}
+            """);
+        var prompt = await PromptProfileStore.LoadAsync(path, default);
+        Assert.Equal(12, prompt.BatchSize);
+        Assert.Equal(6000, prompt.MaximumBatchCharacters);
+        Assert.NotNull(prompt.Parameters);
+
+        await File.WriteAllTextAsync(path, """{"Cues":[],"FailedIds":[],"EngineCalls":0,"CacheHits":0}""");
+        var result = await Cuelify.Infrastructure.Storage.AtomicFile.ReadJsonAsync<TranslationResult>(path, default);
+        Assert.Empty(result!.Ranges);
+        Assert.Empty(result.FailureReasons);
+    }
 
     [Fact]
     public async Task EditedProfileCanBeSavedAndRestored()
@@ -105,7 +125,7 @@ public sealed class TranslationPromptTests
     {
         var cue = Cue(text: text);
         var plain = AlignmentValidator.Parse(text, [cue], TranslationOutputFormat.PlainText);
-        var json = AlignmentValidator.Parse(JsonSerializer.Serialize(new Dictionary<string, string> { [cue.Id] = text }), [cue], TranslationOutputFormat.CueIdJson);
+        var json = AlignmentValidator.Parse(new JsonObject { [cue.Id] = text }.ToJsonString(), [cue], TranslationOutputFormat.CueIdJson);
         Assert.Empty(plain.FailedIds); Assert.Equal(text, plain.Translations[cue.Id]);
         Assert.Empty(json.FailedIds); Assert.Equal(text, json.Translations[cue.Id]);
     }

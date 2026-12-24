@@ -155,10 +155,11 @@ public sealed class CrispAsrTests
         })) { BaseAddress = new("http://127.0.0.1:12345/") };
         var session = new Session(http, "using preferred GPU backend: Vulkan0");
         var options = new CrispAsrOptions(file, file, file, "ja", TimeSpan.FromSeconds(30));
-        var previousIdentity = AtomicFile.Hash(new { Program = ModelFileVersion.Read(file),
+        var previousIdentity = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Program = ModelFileVersion.Read(file),
             Libraries = Directory.EnumerateFiles(Path.GetDirectoryName(file)!, "*.dll").Order(StringComparer.Ordinal).Select(ModelFileVersion.Read).ToArray(),
             Model = ModelFileVersion.Read(file), Aligner = ModelFileVersion.Read(file), LanguageCode = "ja",
-            Protocol = "crisp-qwen-http-words-v1", Temperature = 0, MaximumTokens = 4096, Backend = "vulkan" });
+            Protocol = "crisp-qwen-http-words-v1", Temperature = 0, MaximumTokens = 4096, Backend = "vulkan" })));
         Assert.Equal(previousIdentity, options.Identity);
         await using (var client = new CrispAsrClient(options, directory.File("work"), session))
         {

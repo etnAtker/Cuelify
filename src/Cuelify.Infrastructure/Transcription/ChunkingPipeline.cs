@@ -9,8 +9,13 @@ namespace Cuelify.Infrastructure.Transcription;
 public sealed record PreparedChunk(AudioChunk Chunk, string Path, long Bytes, string Sha256);
 public sealed record ChunkingResult(string JobId, TimeSpan Duration, string AudioSha256, string PcmPath, IReadOnlyList<PreparedChunk> Files)
 {
+    public ChunkingResult RelativeTo(string directory) => this with
+    {
+        PcmPath = Path.IsPathRooted(PcmPath) ? Path.GetRelativePath(directory, PcmPath) : PcmPath,
+        Files = Files.Select(f => f with { Path = Path.IsPathRooted(f.Path) ? Path.GetRelativePath(directory, f.Path) : f.Path }).ToArray()
+    };
     public string? SourceSha256 { get; init; }
-    public string Identity => AtomicFile.Hash(new { AudioSha256, Duration, Chunks = Files.Select(f => new { f.Chunk, f.Bytes, f.Sha256 }) });
+    public string Identity => AtomicFile.Hash(new ChunkIdentity(AudioSha256, Duration, Files.Select(f => new ChunkFingerprint(f.Chunk, f.Bytes, f.Sha256)).ToArray()));
 }
 
 public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetector vad, string vadSignature, string cacheRoot)
@@ -24,9 +29,9 @@ public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetect
         progress?.Report(new("SourceChecking"));
         await using var inputGuard = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var input = new FileInfo(inputPath);
-        var fingerprint = new { Path = inputPath, input.Length, ModifiedUtc = input.LastWriteTimeUtc,
-            Sha256 = await AtomicFile.HashFileAsync(inputPath, token, Observe("SourceChecking")), FfmpegAudioProcessor.PreparationVersion };
-        var jobId = AtomicFile.Hash(fingerprint);
+        var fingerprint = new InputFingerprint(inputPath, input.Length, input.LastWriteTimeUtc,
+            await AtomicFile.HashFileAsync(inputPath, token, Observe("SourceChecking")), FfmpegAudioProcessor.PreparationVersion);
+        var jobId = AtomicFile.Hash(fingerprint with { Path = "", ModifiedUtc = default });
         var shared = Path.Combine(cacheRoot, jobId); Directory.CreateDirectory(shared);
         await using var jobLock = new FileStream(Path.Combine(shared, "job.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var directory = workDirectory ?? shared; Directory.CreateDirectory(directory);
@@ -45,7 +50,7 @@ public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetect
             preparation = new(prepared.Duration, new FileInfo(pcmPath).Length, await AtomicFile.HashFileAsync(pcmPath, token, Observe("AudioChecking")));
             await AtomicFile.WriteJsonAsync(Path.Combine(shared, "audio.json"), preparation, token);
         }
-        var vadKey = AtomicFile.Hash(new { preparation.Sha256, vadSignature });
+        var vadKey = AtomicFile.Hash(new VadIdentity(preparation.Sha256, vadSignature));
         var vadPath = Path.Combine(directory, $"vad-{vadKey}.json");
         var detected = await AtomicFile.ReadJsonAsync<VadCache>(vadPath, token);
         if (detected is null && !restart && directory != shared)
@@ -64,7 +69,7 @@ public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetect
         for (var round = 0; round < 4; round++)
         {
             chunks = new AudioChunkPlanner().Plan(prepared.Duration, detected.Regions, planner);
-            var chunkDirectory = Path.Combine(directory, "chunks-" + AtomicFile.Hash(chunks)); Directory.CreateDirectory(chunkDirectory);
+            var chunkDirectory = Path.Combine(directory, "wav-" + AtomicFile.Hash(chunks)[..16]); Directory.CreateDirectory(chunkDirectory);
             files = [];
             progress?.Report(new("ChunkPlanning") { WorkProgress = new(0, chunks.Count) { Unit = "片" } });
             AudioChunk? oversized = null; long oversizedBytes = 0;
@@ -86,7 +91,7 @@ public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetect
                     var hash = await AtomicFile.HashFileAsync(temporary, token);
                     File.Move(temporary, path, true);
                     var exported = new PreparedChunk(chunk, path, bytes, hash);
-                    await AtomicFile.WriteJsonAsync(metadataPath, exported, CancellationToken.None);
+                    await AtomicFile.WriteJsonAsync(metadataPath, exported with { Path = Path.GetFileName(path) }, CancellationToken.None);
                     files.Add(exported);
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -99,11 +104,12 @@ public sealed class ChunkingPipeline(IAudioProcessor audio, IVoiceActivityDetect
         }
         await AtomicFile.WriteJsonAsync(Path.Combine(directory, "chunks.json"), chunks, token);
         var result = new ChunkingResult(jobId, prepared.Duration, preparation.Sha256, pcmPath, files) { SourceSha256 = fingerprint.Sha256 };
-        await AtomicFile.WriteJsonAsync(Path.Combine(directory, "chunking.json"), result, CancellationToken.None);
+        if (workDirectory is null)
+            await AtomicFile.WriteJsonAsync(Path.Combine(directory, "chunking.json"), result.RelativeTo(directory), CancellationToken.None);
         return result;
     }
     public static async Task<bool> ValidAsync(PreparedChunk file, CancellationToken token) => File.Exists(file.Path) &&
         new FileInfo(file.Path).Length == file.Bytes && await AtomicFile.HashFileAsync(file.Path, token) == file.Sha256;
-    private sealed record AudioCache(TimeSpan Duration, long Bytes, string Sha256);
-    private sealed record VadCache(IReadOnlyList<SpeechRegion> Regions);
+    internal sealed record AudioCache(TimeSpan Duration, long Bytes, string Sha256);
+    internal sealed record VadCache(IReadOnlyList<SpeechRegion> Regions);
 }

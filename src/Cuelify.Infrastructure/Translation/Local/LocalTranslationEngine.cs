@@ -53,9 +53,9 @@ public sealed class LocalTranslationEngine : ITranslationEngine, IAsyncDisposabl
         _session = session ?? new LlamaServerSession(_options, binary);
         _slots = new(options.Concurrency);
         _progress = progress;
-        CacheIdentity = AtomicFile.Hash(new { Provider = "llama.cpp-vulkan-server", Runtime = binary.Identity,
-            options.ModelId, FileVersion = fileVersion, options.GpuLayers, options.ContextSize, options.MaximumTokens, options.Concurrency,
-            Sampling = options.Model.DefaultParameters, Protocol = "local-pipeline-completion-v4" });
+        CacheIdentity = AtomicFile.Hash(new LocalIdentity("llama.cpp-vulkan-server", binary.Identity,
+            options.ModelId, fileVersion, options.GpuLayers, options.ContextSize, options.MaximumTokens, options.Concurrency,
+            options.Model.DefaultParameters, "local-pipeline-completion-v4"));
     }
 
     public Task WarmupAsync(CancellationToken token, IProgress<LocalPreparationProgress>? progress = null) => PrepareOperationAsync(token, progress);
@@ -76,7 +76,7 @@ public sealed class LocalTranslationEngine : ITranslationEngine, IAsyncDisposabl
             {
                 var prepared = await _session.PrepareAsync(request, timeout.Token);
                 if (request.Audit is not null) await request.Audit.RequestAsync("llama.cpp 提示词准备", "",
-                    System.Text.Json.JsonSerializer.Serialize(prepared));
+                    System.Text.Json.JsonSerializer.Serialize(prepared, StorageJson.Default.PreparedInferencePrompt));
                 var progress = _progress is null ? null : new Progress<int>(count => _progress.Report(new(request.Cues.Select(cue => cue.Id).ToArray(), count)));
                 var completion = await _session.CompleteAsync(prepared.Prompt, request, progress, timeout.Token);
                 _inferences.Enqueue(new(request.Cues.Select(cue => cue.Id).ToArray(), completion.GeneratedTokens, completion.StopType));

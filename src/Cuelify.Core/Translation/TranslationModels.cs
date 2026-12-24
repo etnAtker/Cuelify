@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Cuelify.Core.Subtitles;
 using System.Text.Json.Serialization;
 
@@ -16,8 +17,10 @@ public sealed record PromptProfile(string Name, string SystemTemplate, string Us
     // 排版不参与生成缓存身份，调整行宽可复用已验收的译文。
     public int? LineCharacters { get; init; }
     [JsonIgnore] public TranslationOutputFormat OutputFormat => BatchTranslation ? TranslationOutputFormat.CueIdJson : TranslationOutputFormat.PlainText;
-    [JsonIgnore] public object ExecutionIdentity => new { SystemTemplate, UserTemplate, BatchTranslation,
-        BatchSize = BatchTranslation ? BatchSize : 1, MaximumBatchCharacters = BatchTranslation ? MaximumBatchCharacters : 0, Parameters, MaximumTextCharacters, ReadingCharactersPerSecond };
+    [JsonIgnore] public JsonElement ExecutionIdentity => JsonSerializer.SerializeToElement(
+        new PromptIdentity(SystemTemplate, UserTemplate, BatchTranslation, BatchTranslation ? BatchSize : 1,
+            BatchTranslation ? MaximumBatchCharacters : 0, Parameters, MaximumTextCharacters, ReadingCharactersPerSecond),
+        TranslationJson.Default.PromptIdentity);
     public override string ToString() => Name;
 }
 public sealed record TranslationSettings
@@ -77,7 +80,8 @@ public sealed record TranslationResult(IReadOnlyList<SubtitleCue> Cues, IReadOnl
         return incoming.Select(c => c.TranslatedText is null && accepted.TryGetValue(c.Id, out var old) &&
             c.Start == old.Start && c.End == old.End && c.SourceText == old.SourceText ? c with { TranslatedText = old.TranslatedText } : c).ToArray();
     }
-    public IReadOnlyList<SourceWordRange> Ranges { get; init; } = [];
-    public IReadOnlyDictionary<string, string> FailureReasons { get; init; } = new Dictionary<string, string>();
+    // 旧结果可能没有词范围或失败原因；保持空集合，让迁移校验决定能否导入。
+    public IReadOnlyList<SourceWordRange> Ranges { get; init => field = value ?? []; } = [];
+    public IReadOnlyDictionary<string, string> FailureReasons { get; init => field = value ?? new Dictionary<string, string>(); } = new Dictionary<string, string>();
     public bool IsComplete => FailedIds.Count == 0;
 }

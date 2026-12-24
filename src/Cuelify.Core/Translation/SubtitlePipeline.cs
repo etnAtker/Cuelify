@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Cuelify.Core.Speech;
@@ -46,13 +47,15 @@ public sealed record SubtitlePipelineProfile(string Name, SegmentationMethod Met
     public int LineCharacters { get; init; } = 22;
     public double ReadingCharactersPerSecond { get; init; } = 12;
     public SegmentationOutputFormat SegmentationFormat { get; init; } = SegmentationOutputFormat.SourceTexts;
-    [JsonIgnore] public object SegmentationIdentity => Method == SegmentationMethod.Program
-        ? new { Method, MinimumCueSeconds }
-        : new { Method, Segmentation, BlockSeconds, ContextCharacters, MaximumCueSeconds, MinimumCueSeconds, SegmentationFormat };
+    [JsonIgnore] public JsonElement SegmentationIdentity => Method == SegmentationMethod.Program
+        ? JsonSerializer.SerializeToElement(new ProgramIdentity(Method, MinimumCueSeconds), TranslationJson.Default.ProgramIdentity)
+        : JsonSerializer.SerializeToElement(new SegmentationIdentity(Method, Segmentation, BlockSeconds, ContextCharacters,
+            MaximumCueSeconds, MinimumCueSeconds, SegmentationFormat), TranslationJson.Default.SegmentationIdentity);
     [JsonIgnore] public PromptProfile EffectiveTranslation => Translation with { Parameters = TranslationParameters,
         ReadingCharactersPerSecond = ReadingCharactersPerSecond, LineCharacters = LineCharacters };
-    [JsonIgnore] public object TranslationIdentity => new { Translation = EffectiveTranslation.ExecutionIdentity,
-        BeforeCues, AfterCues, MaximumContextCharacters, LineCharacters };
+    [JsonIgnore] public JsonElement TranslationIdentity => JsonSerializer.SerializeToElement(
+        new TranslationIdentity(EffectiveTranslation.ExecutionIdentity, BeforeCues, AfterCues, MaximumContextCharacters, LineCharacters),
+        TranslationJson.Default.TranslationIdentity);
     public override string ToString() => Name;
 
     public void Validate() { ValidateSegmentation(); ValidateTranslation(); }

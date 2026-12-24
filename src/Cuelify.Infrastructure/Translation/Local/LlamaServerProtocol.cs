@@ -2,9 +2,21 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Cuelify.Core.Translation;
 
 namespace Cuelify.Infrastructure.Translation.Local;
+
+internal sealed record ChatMessage(string role, string content);
+internal sealed record TemplateRequest(ChatMessage[] messages, bool add_generation_prompt);
+internal sealed record TokenizeRequest(string content, bool add_special, bool parse_special);
+
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(TemplateRequest))]
+[JsonSerializable(typeof(TokenizeRequest))]
+[JsonSerializable(typeof(JsonObject))]
+internal partial class LlamaJson : JsonSerializerContext;
 
 // 预览和生成共用服务端模板、分词及同一份最终提示词。
 public sealed class LlamaServerProtocol(HttpClient http, uint contextSize, int maximumTokens, InferenceParameters? defaults = null)
@@ -29,14 +41,15 @@ public sealed class LlamaServerProtocol(HttpClient http, uint contextSize, int m
 
     private async Task<(string Prompt, int Tokens)> RenderAsync(IReadOnlyList<PromptMessage> messages, CancellationToken token)
     {
-        using var rendered = await http.PostAsJsonAsync("apply-template", new
-        { messages = messages.Select(message => new { role = message.Role, content = message.Content }), add_generation_prompt = true }, token);
+        using var rendered = await http.PostAsJsonAsync("apply-template",
+            new TemplateRequest(messages.Select(m => new ChatMessage(m.Role, m.Content)).ToArray(), true),
+            LlamaJson.Default.TemplateRequest, token);
         CheckResponse(rendered);
         var template = await ReadJsonAsync(rendered, token);
         if (!template.TryGetProperty("prompt", out var value) || value.ValueKind != JsonValueKind.String)
             throw new LocalTranslationException("ServerIncompatible", "本地服务没有返回有效的模型提示词模板。");
         var prompt = value.GetString()!;
-        using var tokenized = await http.PostAsJsonAsync("tokenize", new { content = prompt, add_special = true, parse_special = true }, token);
+        using var tokenized = await http.PostAsJsonAsync("tokenize", new TokenizeRequest(prompt, true, true), LlamaJson.Default.TokenizeRequest, token);
         CheckResponse(tokenized);
         var tokens = await ReadJsonAsync(tokenized, token);
         if (!tokens.TryGetProperty("tokens", out var items) || items.ValueKind != JsonValueKind.Array)
@@ -47,18 +60,18 @@ public sealed class LlamaServerProtocol(HttpClient http, uint contextSize, int m
     public async Task<LocalCompletion> CompleteAsync(string prompt, IProgress<int>? progress, CancellationToken token, TranslationRequest? stageRequest = null)
     {
         var parameters = stageRequest?.Parameters ?? new();
-        var body = new Dictionary<string, object?>
+        var body = new JsonObject
         {
             ["prompt"] = prompt, ["stream"] = true, ["n_predict"] = parameters.MaximumTokens ?? maximumTokens,
             ["temperature"] = parameters.Temperature ?? defaults?.Temperature ?? .7, ["top_p"] = parameters.TopP ?? defaults?.TopP ?? .6,
             ["top_k"] = parameters.TopK ?? defaults?.TopK ?? 20, ["repeat_penalty"] = parameters.RepeatPenalty ?? defaults?.RepeatPenalty ?? 1.05,
             ["repeat_last_n"] = 64, ["min_p"] = 0, ["seed"] = 42,
-            ["samplers"] = new[] { "penalties", "top_k", "top_p", "temperature" }, ["cache_prompt"] = false
+            ["samplers"] = new JsonArray("penalties", "top_k", "top_p", "temperature"), ["cache_prompt"] = false
         };
         if (stageRequest?.OutputContract is { } contract) body["grammar"] = OutputGrammarCompiler.Compile(contract);
         using var request = new HttpRequestMessage(HttpMethod.Post, "completion")
         {
-            Content = JsonContent.Create(body)
+            Content = JsonContent.Create(body, LlamaJson.Default.JsonObject)
         };
         if (stageRequest?.Audit is { } requestAudit)
             await requestAudit.RequestAsync("llama.cpp /completion", await request.Content.ReadAsStringAsync(token));

@@ -233,11 +233,11 @@ public sealed class TranscriptionPipelineTests
     {
         using var directory = new TestDirectory();
         var path = directory.File("cache.json");
-        await AtomicFile.WriteJsonAsync(path, new { Version = 1 }, CancellationToken.None);
+        await AtomicFile.WriteJsonAsync(path, System.Text.Json.JsonSerializer.SerializeToElement(new { Version = 1 }), CancellationToken.None);
         var original = await File.ReadAllTextAsync(path);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AtomicFile.WriteJsonAsync(path, new { Version = 2 }, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AtomicFile.WriteJsonAsync(path, System.Text.Json.JsonSerializer.SerializeToElement(new { Version = 2 }), cancellation.Token));
         Assert.Equal(original, await File.ReadAllTextAsync(path));
         Assert.Empty(Directory.GetFiles(directory.Path, "*.tmp"));
     }

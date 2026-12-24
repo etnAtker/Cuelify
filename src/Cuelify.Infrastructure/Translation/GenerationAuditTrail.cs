@@ -65,7 +65,7 @@ public sealed class GenerationAuditTrail(string directory, string modelName, IEn
             FirstWord = request.OutputContract?.Kind == GenerationOutputKind.Segmentation ? request.OutputContract.FirstWord : null,
             LastWord = request.OutputContract?.Kind == GenerationOutputKind.Segmentation ? request.OutputContract.LastWord : null,
             CueIds = request.OutputContract?.Kind == GenerationOutputKind.Translation ? request.OutputContract.CueIds : [],
-            LogicalRequest = JsonSerializer.Serialize(new { request.Messages, request.Parameters, request.OutputContract }),
+            LogicalRequest = JsonSerializer.Serialize(new LogicalRequest(request.Messages, request.Parameters, request.OutputContract), StorageJson.Default.LogicalRequest),
             Origins = origins?.ToArray() ?? []
         });
 
@@ -159,7 +159,7 @@ public sealed class GenerationAuditTrail(string directory, string modelName, IEn
                 await Write("logical-request.json", Record.LogicalRequest);
                 await Write("request.txt", Record.Request); await Write("response.txt", Record.Response);
                 await Write("preparation.txt", Record.Preparation); await Write("content.txt", Record.Content); await Write("candidate.json", Record.Candidate);
-                var metadata = JsonSerializer.SerializeToNode(Record)!.AsObject();
+                var metadata = JsonSerializer.SerializeToNode(Record, StorageJson.Default.GenerationAuditRecord)!.AsObject();
                 foreach (var name in new[] { "LogicalRequest", "Request", "Response", "Preparation", "Content", "Candidate" }) metadata.Remove(name);
                 void Sanitize(JsonNode node)
                 {

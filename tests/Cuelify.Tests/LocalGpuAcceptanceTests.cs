@@ -61,8 +61,8 @@ public sealed class LocalGpuAcceptanceTests
         Assert.Equal(pid, session.ProcessId); Assert.True(engine.Evidence?.HasGpuOffload);
         var log = session.Diagnostic; var evidence = engine.Evidence;
         await engine.DisposeAsync(); Assert.False(ProcessExists(pid));
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "shared-llama-evidence.json"), new
-            { options.Concurrency, Evidence = evidence, SameProcess = true, CancellationObserved = true, ProcessReleased = true }, timeout.Token);
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "shared-llama-evidence.json"), JsonSerializer.SerializeToElement(new
+            { options.Concurrency, Evidence = evidence, SameProcess = true, CancellationObserved = true, ProcessReleased = true }), timeout.Token);
         await AtomicFile.WriteTextAsync(Path.Combine(root, "shared-llama-server.log"), log, true, timeout.Token);
     }
     [LocalTemplateGpuFact]
@@ -117,11 +117,11 @@ public sealed class LocalGpuAcceptanceTests
         var inference = Assert.Single(engine.Inferences); Assert.True(inference.GeneratedTokens > 0); Assert.Equal("eos", inference.StopType);
         var evidence = engine.Evidence; var log = session.Diagnostic;
         await engine.DisposeAsync(); Assert.False(ProcessExists(pid!.Value));
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "preparation-evidence.json"), new
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "preparation-evidence.json"), JsonSerializer.SerializeToElement(new
         {
             binary.Version, ColdStages = cold.Select(item => new { Stage = item.Stage.ToString(), Seconds = Stopwatch.GetElapsedTime(cold[0].Timestamp, item.Timestamp).TotalSeconds }),
             WarmStages = progress.Events.Select(item => item.Stage.ToString()), Evidence = evidence, Inference = inference, result.EngineCalls, result.CacheHits, result.Cues, ProcessReleased = true
-        }, timeout.Token);
+        }), timeout.Token);
         await AtomicFile.WriteTextAsync(Path.Combine(root, "preparation-server.log"), log, true, timeout.Token);
     }
     private sealed class PreparationCapture : IProgress<LocalPreparationProgress>
@@ -160,8 +160,8 @@ public sealed class LocalGpuAcceptanceTests
             Assert.All(engine.Inferences, item => { Assert.True(item.GeneratedTokens > 0); Assert.Equal("eos", item.StopType); });
             var evidence = engine.Evidence; var inferences = engine.Inferences; var log = session.Diagnostic;
             await engine.DisposeAsync(); Assert.False(ProcessExists(pid!.Value));
-            await AtomicFile.WriteJsonAsync(Path.Combine(root, "template-evidence.json"), new { binary.Version, binary.Identity,
-                options.ModelId, options.FileVersion, Evidence = evidence, Inferences = inferences, Results = results, ProcessReleased = true }, timeout.Token);
+            await AtomicFile.WriteJsonAsync(Path.Combine(root, "template-evidence.json"), JsonSerializer.SerializeToElement(new { binary.Version, binary.Identity,
+                options.ModelId, options.FileVersion, Evidence = evidence, Inferences = inferences, Results = results, ProcessReleased = true }), timeout.Token);
             await AtomicFile.WriteTextAsync(Path.Combine(root, "template-server.log"), log, true, timeout.Token);
         }
         catch
@@ -225,13 +225,13 @@ public sealed class LocalGpuAcceptanceTests
             var inferences = engine.Inferences;
             await engine.DisposeAsync();
             Assert.False(ProcessExists(pid!.Value));
-            await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new
+            await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), JsonSerializer.SerializeToElement(new
             {
                 binary.Version, binary.Identity, options.ModelId, options.FileVersion,
                 options.Concurrency, Evidence = evidence, Inferences = inferences,
                 CancellationObserved = true, ProcessReleased = true, Requests = result.EngineCalls, CacheHits = result.CacheHits,
                 PreviewTokens = preview.Tokens
-            }, timeout.Token);
+            }), timeout.Token);
             await AtomicFile.WriteTextAsync(Path.Combine(root, "server.log"), diagnostic, true, timeout.Token);
         }
         catch

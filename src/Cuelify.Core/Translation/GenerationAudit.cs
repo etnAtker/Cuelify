@@ -23,7 +23,7 @@ public sealed record GenerationAuditRecord
     public int? FirstWord { get; init; }
     public int? LastWord { get; init; }
     public string[] CueIds { get; init; } = [];
-    public string LogicalRequest { get; init; } = "";
+    public string LogicalRequest { get; init => field = value ?? ""; } = "";
     public string Protocol { get; set; } = "";
     public string Request { get; set; } = "";
     public string Preparation { get; set; } = "";
@@ -38,7 +38,7 @@ public sealed record GenerationAuditRecord
     public string Detail { get; set; } = "";
     public string CacheSource { get; init; } = "";
     public string[] AcceptedIds { get; set; } = [];
-    public GenerationAuditReference[] Origins { get; init; } = [];
+    public GenerationAuditReference[] Origins { get; init => field = value ?? []; } = [];
 }
 
 public sealed record GenerationAuditReference(string Directory, string Id);

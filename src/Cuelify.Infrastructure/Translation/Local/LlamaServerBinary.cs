@@ -24,9 +24,9 @@ public sealed record LlamaServerBinary(string Path, string Version, string Ident
         path = System.IO.Path.GetFullPath(path);
         var files = Directory.EnumerateFiles(System.IO.Path.GetDirectoryName(path)!, "*.dll")
             .Append(path).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToArray();
-        var hashes = new List<object>();
+        var hashes = new List<ServerFile>();
         foreach (var file in files)
-            hashes.Add(new { Name = System.IO.Path.GetFileName(file), Sha256 = await AtomicFile.HashFileAsync(file, token) });
+            hashes.Add(new ServerFile(System.IO.Path.GetFileName(file), await AtomicFile.HashFileAsync(file, token)));
         return AtomicFile.Hash(hashes);
     }
 

@@ -130,12 +130,12 @@ public sealed class CredentialStore(string root) : IDisposable
 
     private static Envelope Encrypt(CredentialValues values, byte[] key, Header header)
     {
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(values);
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(values, StorageJson.Default.CredentialValues);
         try
         {
             var nonce = RandomNumberGenerator.GetBytes(12); var tag = new byte[16]; var ciphertext = new byte[plaintext.Length];
             using var aes = new AesGcm(key, 16);
-            aes.Encrypt(nonce, plaintext, ciphertext, tag, JsonSerializer.SerializeToUtf8Bytes(header));
+            aes.Encrypt(nonce, plaintext, ciphertext, tag, JsonSerializer.SerializeToUtf8Bytes(header, StorageJson.Default.Header));
             return new(header, nonce, tag, ciphertext);
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }
@@ -147,8 +147,8 @@ public sealed class CredentialStore(string root) : IDisposable
         try
         {
             using var aes = new AesGcm(key, 16);
-            aes.Decrypt(envelope.Nonce, envelope.Ciphertext, envelope.Tag, plaintext, JsonSerializer.SerializeToUtf8Bytes(envelope.Metadata));
-            var values = JsonSerializer.Deserialize<CredentialValues>(plaintext) ?? throw new JsonException();
+            aes.Decrypt(envelope.Nonce, envelope.Ciphertext, envelope.Tag, plaintext, JsonSerializer.SerializeToUtf8Bytes(envelope.Metadata, StorageJson.Default.Header));
+            var values = JsonSerializer.Deserialize(plaintext, StorageJson.Default.CredentialValues) ?? throw new JsonException();
             ValidateValues(values); return values;
         }
         catch (CryptographicException) { throw new InvalidDataException("主密码不正确或凭证文件已损坏。请重试；重置凭证将清除已保存的密钥。"); }
@@ -164,7 +164,7 @@ public sealed class CredentialStore(string root) : IDisposable
         var bytes = new byte[(int)file.Length];
         await file.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
         Envelope envelope;
-        try { envelope = JsonSerializer.Deserialize<Envelope>(bytes, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? throw new JsonException(); }
+        try { envelope = JsonSerializer.Deserialize(bytes, StorageJson.Credentials.Envelope) ?? throw new JsonException(); }
         catch (JsonException) { throw new InvalidDataException("凭证文件格式已损坏，请检查文件。重置凭证将清除已保存的密钥。"); }
         var header = envelope.Metadata;
         if (header is null) throw new InvalidDataException("凭证文件缺少加密参数。");
@@ -184,6 +184,6 @@ public sealed class CredentialStore(string root) : IDisposable
     }
     public void Dispose() => Lock();
 
-    private sealed record Header(int Version, string Kdf, int Iterations, byte[] Salt, string Cipher);
-    private sealed record Envelope(Header Metadata, byte[] Nonce, byte[] Tag, byte[] Ciphertext);
+    internal sealed record Header(int Version, string Kdf, int Iterations, byte[] Salt, string Cipher);
+    internal sealed record Envelope(Header Metadata, byte[] Nonce, byte[] Tag, byte[] Ciphertext);
 }

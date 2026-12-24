@@ -49,13 +49,21 @@ public sealed record CrispAsrOptions(string ProgramPath, string ModelPath, strin
     public CrispAsrModel Model => CrispAsrModels.Describe(ModelId);
     public string? EffectiveLanguage => CrispAsrModels.LanguageCode(LanguageCode, ModelId);
     public IReadOnlyList<string> ModelPaths => Model.Aligner is null ? [ModelPath] : [ModelPath, AlignerPath];
-    public string Identity => Model.Backend == "qwen3" ? AtomicFile.Hash(new { Program = ModelFileVersion.Read(ProgramPath),
-        Libraries = Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(ProgramPath))!, "*.dll").Order(StringComparer.Ordinal).Select(ModelFileVersion.Read).ToArray(),
-        Model = ModelFileVersion.Read(ModelPath), Aligner = ModelFileVersion.Read(AlignerPath), LanguageCode = EffectiveLanguage,
-        Protocol = "crisp-qwen-http-words-v1", Temperature = 0, MaximumTokens = 4096, Backend = "vulkan" }) : AtomicFile.Hash(new { Program = ModelFileVersion.Read(ProgramPath),
-        Libraries = Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(ProgramPath))!, "*.dll").Order(StringComparer.Ordinal).Select(ModelFileVersion.Read).ToArray(),
-        ModelId, Model = ModelFileVersion.Read(ModelPath), Aligner = Model.Aligner is null ? null : ModelFileVersion.Read(AlignerPath), LanguageCode = EffectiveLanguage,
-        Protocol = "crisp-http-words-v2", Temperature = 0, MaximumTokens = Model.Backend == "qwen3" ? 4096 : (int?)null, Backend = "vulkan" });
+    public string Identity
+    {
+        get
+        {
+            var program = ModelFileVersion.Read(ProgramPath);
+            var libraries = Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(ProgramPath))!, "*.dll")
+                .Order(StringComparer.Ordinal).Select(ModelFileVersion.Read).ToArray();
+            var model = ModelFileVersion.Read(ModelPath);
+            return Model.Backend == "qwen3"
+                ? AtomicFile.Hash(new QwenIdentity(program, libraries, model, ModelFileVersion.Read(AlignerPath),
+                    EffectiveLanguage, "crisp-qwen-http-words-v1", 0, 4096, "vulkan"))
+                : AtomicFile.Hash(new CrispIdentity(program, libraries, ModelId, model,
+                    Model.Aligner is null ? null : ModelFileVersion.Read(AlignerPath), EffectiveLanguage, "crisp-http-words-v2", 0, null, "vulkan"));
+        }
+    }
     public void Validate()
     {
         if (Timeout <= TimeSpan.Zero || Timeout > TimeSpan.FromHours(1)) throw new ArgumentException("CrispASR 超时配置无效。");

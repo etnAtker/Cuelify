@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using System.Globalization;
 using Cuelify.Core.Speech;
@@ -15,7 +14,6 @@ public sealed record PipelineWordBlock(int First, int Last, IReadOnlyList<int> B
 
 public static class PipelinePromptBuilder
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     public static IReadOnlyList<string> Variables { get; } = ["source_language", "target_language", "target_style", "context_before", "context_after", "source_text", "words_json", "boundaries_json"];
 
     public static IReadOnlyList<PipelineWordBlock> Plan(IReadOnlyList<WordToken> words, SubtitlePipelineProfile profile)
@@ -88,9 +86,9 @@ public static class PipelinePromptBuilder
         string Render(string text) => Regex.Replace(text, @"\{([a-z_]+)\}", m => m.Groups[1].Value switch
         {
             "words_json" => JsonSerializer.Serialize(words.Skip(block.First).Take(block.Last - block.First + 1).Select((w, i) =>
-                new { id = i + block.First, text = w.Text, start = w.Start.TotalSeconds, end = w.End.TotalSeconds, speaker = w.SpeakerId }), JsonOptions),
+                new PromptWord(i + block.First, w.Text, w.Start.TotalSeconds, w.End.TotalSeconds, w.SpeakerId)).ToArray(), TranslationJson.Prompt.PromptWordArray),
             "boundaries_json" => JsonSerializer.Serialize(output.AllowedEnds.OrderBy(item => item.Key)
-                .ToDictionary(item => item.Key.ToString(CultureInfo.InvariantCulture), item => new { first = item.Key, last = item.Value[^1] }), JsonOptions),
+                .ToDictionary(item => item.Key.ToString(CultureInfo.InvariantCulture), item => new PromptBoundary(item.Key, item.Value[^1])), TranslationJson.Prompt.DictionaryStringPromptBoundary),
             var name => values[name]
         });
         const string system = "你是字幕分句编辑。只决定原文的字幕边界，不翻译，不改写。ASR token 可能只是单个汉字、假名或标点，不等于一句字幕。先阅读连贯原文理解完整表达。通常一条字幕承载完整的一句话、短语或独立回应，不要拆开单词，也不要为了凑满最长时间把不同完整句子机械拼接。合并同一句中的犹豫和未完成片段，保留独立回应。";

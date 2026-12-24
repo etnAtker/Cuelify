@@ -11,6 +11,30 @@ public sealed class CredentialStoreTests : IDisposable
     private string PathToFile => Path.Combine(_root, "credentials.json");
 
     [Fact]
+    public async Task UnlocksFileWrittenBeforeSourceGeneration()
+    {
+        // 用旧版 CredentialStore 和虚构值生成，覆盖旧密文及认证头的字段顺序。
+        Directory.CreateDirectory(_root);
+        await File.WriteAllTextAsync(PathToFile, """
+            {
+              "Metadata": {
+                "Version": 1,
+                "Kdf": "PBKDF2-SHA256",
+                "Iterations": 600000,
+                "Salt": "nAA2bapoX+n0oDsOB/dZSQ==",
+                "Cipher": "AES-256-GCM"
+              },
+              "Nonce": "2hz/yjJyc+fhWYwI",
+              "Tag": "QYqOcDB1nOmMWc+XPS3cMg==",
+              "Ciphertext": "LUIBj9d+2dfIfPIC7hLE5JNxEVnfeqEWsoIz1sHtWwkCkC2NDl35HtzDJ8+SLg1dQ8ffAX47SguBxfcziDAaUFeV6JRmqeAK+/2oEMV8JN+dEQ=="
+            }
+            """);
+        using var store = new CredentialStore(_root);
+        await store.UnlockAsync("fixture-password");
+        Assert.Equal(new CredentialValues("fixture-only"), store.Values);
+    }
+
+    [Fact]
     public async Task PasswordHasNoLengthOrCompositionPolicy()
     {
         using var store = new CredentialStore(_root);

@@ -19,5 +19,5 @@ public sealed partial class SubtitlePipelineOrchestrator(ITranslationEngine engi
         progress?.Report(new("CuesReady", []) { Cues = result.Cues, WorkProgress = new(words.Count, words.Count) { Unit = "词" } });
         return Task.FromResult(result);
     }
-    private sealed record CachedStage(string Content, string AuditId = "", string AuditDirectory = "");
+    internal sealed record CachedStage(string Content, string AuditId = "", string AuditDirectory = "");
 }
