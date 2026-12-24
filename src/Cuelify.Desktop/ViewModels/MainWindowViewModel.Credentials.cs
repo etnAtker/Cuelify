@@ -149,7 +149,7 @@ public partial class MainWindowViewModel
             await _credentials.SaveAsync(values, CancellationToken.None);
             _credentialSavedRevision = revision;
             CredentialStatus = revision == _credentialEditRevision ? "密钥已加密保存。" : "有未保存的密钥修改。";
-            ResumePendingWorkspaceAction(); return true;
+            return true;
         }
         catch (Exception exception) { CredentialStatus = CredentialErrorMessages.FromException(exception); return false; }
     }
@@ -186,6 +186,6 @@ public partial class MainWindowViewModel
         using var feedback = BeginFeedback("正在处理凭证…");
         try { await _credentialSave; await action(_credentialCancellation.Token); }
         catch (Exception exception) { CredentialStatus = CredentialErrorMessages.FromException(exception); }
-        finally { IsCredentialBusy = false; ResumePendingWorkspaceAction(); }
+        finally { IsCredentialBusy = false; }
     }
 }

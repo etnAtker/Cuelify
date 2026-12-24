@@ -41,31 +41,31 @@ public sealed class SubtitlePipelineGpuTests
         var duration = words.Max(w => w.End) + TimeSpan.FromSeconds(1);
         var source = new TranscriptionResult("existing-asr", duration, [], words, new CueBuilder().Build(words), 0, 1, "");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var stages = new Stages(); var watch = Stopwatch.StartNew();
-        var generated = await jobs.GenerateCuesAsync(source, settings, "", stages, timeout.Token);
+        var generated = await jobs.GenerateStageAsync(source, settings, "", Path.Combine(root, "Pipelines"), true, null, stages, timeout.Token);
         var generationSeconds = watch.Elapsed.TotalSeconds;
         Assert.Equal(string.Concat(words.Select(w => w.Text)), string.Concat(generated.Cues.Select(c => c.SourceText)));
         Assert.Equal(words.Length - 1, generated.Ranges[^1].Last);
-        var translated = await jobs.TranslateAsync(generated.Cues, settings, "", null, stages, timeout.Token);
+        var translated = await jobs.TranslateStageAsync(generated.Cues, settings, "", Path.Combine(root, "Translations"), true, null, stages, timeout.Token);
         Assert.True(translated.IsComplete, System.Text.Json.JsonSerializer.Serialize(translated.FailureReasons));
         var totalSeconds = watch.Elapsed.TotalSeconds;
         await AtomicFile.WriteTextAsync(Path.Combine(root, "translated.srt"), SrtSerializer.SerializeTranslated(translated.Cues), true, timeout.Token);
-        var resumed = await jobs.GenerateCuesAsync(source, settings, "", stages, timeout.Token);
+        var resumed = await jobs.GenerateStageAsync(source, settings, "", Path.Combine(root, "Pipelines"), true, null, stages, timeout.Token);
         Assert.Equal(0, resumed.EngineCalls); Assert.True(resumed.CacheHits > 0);
         var selected = new HashSet<string> { translated.Cues[0].Id };
-        var retry = await jobs.TranslateAsync(translated.Cues, settings, "", selected, stages, timeout.Token);
+        var retry = await jobs.TranslateStageAsync(translated.Cues, settings, "", Path.Combine(root, "Translations"), true, selected, stages, timeout.Token);
         Assert.True(retry.IsComplete); Assert.Equal(translated.Cues.Skip(1), retry.Cues.Skip(1));
         Assert.Equal(translated.Cues[0].Start, retry.Cues[0].Start); Assert.Equal(translated.Cues[0].End, retry.Cues[0].End);
         // 服务测试额外真实生成一句，诊断来自本次服务的实际 GPU 加载记录。
         await jobs.TestEngineAsync(settings, "", timeout.Token);
         Assert.Contains("GPU 卸载", jobs.EngineDiagnostic);
         await jobs.ReleaseEmbeddedModelAsync();
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new { Model = modelId, WordCount = words.Length,
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), System.Text.Json.JsonSerializer.SerializeToElement(new { Model = modelId, WordCount = words.Length,
             Pipeline = pipelineId, CueCount = translated.Cues.Count, generated.EngineCalls, TranslationCalls = translated.EngineCalls,
             generated.CacheHits, ResumedCacheHits = resumed.CacheHits, RetryCalls = retry.EngineCalls,
             GenerationSeconds = generationSeconds, TotalSeconds = totalSeconds, Stages = stages.Events,
-            Diagnostic = jobs.EngineDiagnostic, SourceCoverageExact = true, FrozenTimes = true, Released = true }, timeout.Token);
+            Diagnostic = jobs.EngineDiagnostic, SourceCoverageExact = true, FrozenTimes = true, Released = true }), timeout.Token);
     }
     private sealed class Stages : IProgress<TranslationProgress>
     {

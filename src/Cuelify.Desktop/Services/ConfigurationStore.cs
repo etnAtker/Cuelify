@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cuelify.Core.Media;
+using Cuelify.Core.Projects;
 using Cuelify.Core.Translation;
 using Cuelify.Infrastructure.Storage;
 using Cuelify.Infrastructure.Speech;
@@ -12,70 +13,77 @@ namespace Cuelify.Desktop.Services;
 public sealed class ConfigurationStore(string? root = null)
 {
     public string Root { get; } = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify");
-    public string DefaultModelPath(EmbeddedModel model) => Path.Combine(Path.GetFullPath(Root), model.DefaultFileName);
-    public string DefaultLlamaServerPath => Path.Combine(Path.GetFullPath(Root), "llama.cpp", "llama-server.exe");
+    public string ModelsRoot => Path.Combine(Path.GetFullPath(Root), "Models");
+    public string RuntimesRoot => Path.Combine(Path.GetFullPath(Root), "Runtimes");
+    public string DefaultModelPath(EmbeddedModel model) => Path.Combine(ModelsRoot, model.DefaultFileName);
+    public string DefaultLlamaServerPath => Path.Combine(RuntimesRoot, "llama.cpp", "llama-server.exe");
     public AppSettings CreateDefaults()
     {
         var settings = new AppSettings { LocalModelId = EmbeddedModelCatalog.Default.Id, ModelPath = DefaultModelPath(EmbeddedModelCatalog.Default), LlamaServerPath = DefaultLlamaServerPath };
         settings.CrispModelPath = DefaultModelPath(CrispAsrModels.Default);
         settings.CrispAlignerPath = DefaultModelPath(CrispAsrModels.Aligner);
-        settings.CrispProgramPath = Path.Combine(Root, "CrispASR", "crispasr.exe");
+        settings.CrispProgramPath = Path.Combine(RuntimesRoot, "CrispASR", "crispasr.exe");
         PopulateModels(settings); return settings;
     }
     public string LastLoadNotice { get; private set; } = "";
     public async Task<AppSettings?> LoadAsync(CancellationToken token = default)
     {
         LastLoadNotice = "";
-        var path = Path.Combine(Root, "settings.json");
+        var path = SettingsPath;
         if (!File.Exists(path)) return null;
         var json = await File.ReadAllTextAsync(path, token);
-        using var document = JsonDocument.Parse(json);
-        var version = document.RootElement.TryGetProperty(nameof(AppSettings.SchemaVersion), out var value) ? value.GetInt32() : 0;
-        if (version is 3 or 4 or 5)
+        var node = JsonNode.Parse(json)?.AsObject() ?? throw new InvalidDataException("设置内容无效。");
+        var version = node["SchemaVersion"]?.GetValue<int>() ?? 0;
+        if (version > AppSettings.CurrentSchemaVersion) throw new InvalidDataException("设置文件版本高于当前应用，请使用对应版本的应用。");
+        if (version != AppSettings.CurrentSchemaVersion)
         {
-            File.Copy(path, Path.Combine(Root, $"settings.schema{version}-{Guid.NewGuid():N}.backup"));
-            var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(document.RootElement).GetRawText())!;
-            node[nameof(AppSettings.SchemaVersion)] = AppSettings.CurrentSchemaVersion;
-            var upgraded = ReadSpeechSettings(node.AsObject());
-            var key = upgraded.ModelKey();
-            if (version == 3 && node["ModelPipelineBindings"]?[key]?["PipelineId"]?.GetValue<string>() is { } legacyPipeline)
-                upgraded.DefaultPipelineId = legacyPipeline;
-            if (upgraded.DefaultPipelineId == PipelineSettingsMigration.LegacyJointId) upgraded.DefaultPipelineId = SubtitlePipelinePresets.TwoStage.Id;
-            PopulateModels(upgraded);
-            await SaveAsync(upgraded, [], token);
-            LastLoadNotice = version == 5 ? "设置已升级，优化重试请求默认开启；已有步骤版本继续沿用原设置。" :
-                "设置已升级，原联合管线已改为分句后翻译。";
-            return upgraded;
+            LastLoadNotice = "旧版设置已保留，请重新配置。新设置将保存到 settings.v7.json。";
+            _separateSettings = true;
+            return CreateDefaults();
         }
-        if (version < AppSettings.CurrentSchemaVersion)
-        {
-            var backup = Path.Combine(Root, $"settings.previous-{Guid.NewGuid():N}.json");
-            File.Copy(path, backup);
-            var defaults = CreateDefaults();
-            await SaveAsync(defaults, [], token);
-            LastLoadNotice = "旧版设置已备份并重建，请重新配置模型和服务。";
-            return defaults;
-        }
-        if (version != AppSettings.CurrentSchemaVersion) throw new InvalidDataException("设置文件版本高于当前应用，请使用对应版本的应用。");
-        var settings = ReadSpeechSettings(JsonNode.Parse(json)!.AsObject());
+        var settings = ReadSettings(node);
+        if (node["SelectedModel"]?.GetValue<string>() is { } selected && settings.Models.TryGetValue(selected, out var profile))
+            profile.Apply(settings);
+        BindDefaultFiles(settings);
+        WithAssets(settings, settings);
         foreach (var (id, pipeline) in settings.PipelineLibrary.ToArray())
             if (pipeline.Method == SegmentationMethod.Model) settings.PipelineLibrary[id] = pipeline with { SegmentationFormat = SegmentationOutputFormat.SourceTexts };
         PopulateModels(settings);
         Validate(settings);
         return settings;
     }
+    private bool _separateSettings;
+    private string SettingsPath => Path.Combine(Root, _separateSettings || File.Exists(Path.Combine(Root, "settings.v7.json")) ? "settings.v7.json" : "settings.json");
+
     public Task SaveAsync(AppSettings settings, IEnumerable<string> secrets, CancellationToken token = default)
     {
         PopulateModels(settings);
         Validate(settings);
         settings.ModelFiles[settings.LocalOptions().ModelId] = new(settings.ModelPath, settings.ModelSha256);
         ValidateSecrets(settings, secrets);
-        return AtomicFile.WriteJsonAsync(Path.Combine(Root, "settings.json"), settings, token);
+        var node = JsonSerializer.SerializeToNode(settings, DesktopJson.Default.AppSettings)!.AsObject();
+        node["SelectedModel"] = settings.ModelKey();
+        foreach (var field in settings.Models[settings.ModelKey()].Parameters.Keys) node.Remove(field);
+        node.Remove("ExecutionModels"); node.Remove("TaskPipelineId");
+        node.Remove("ModelPath"); node.Remove("ModelSha256");
+        if (settings.VadPath == new AppSettings().VadPath) node.Remove("VadPath");
+        foreach (var model in Assets)
+        {
+            var file = settings.ModelFiles[model.Id];
+            if (file.Path == DefaultModelPath(model) && file.Sha256.Length == 0)
+                node["ModelFiles"]!.AsObject().Remove(model.Id);
+        }
+        return AtomicFile.WriteJsonAsync(SettingsPath, node, token, DesktopJson.Files.JsonObject);
     }
+    private static IEnumerable<EmbeddedModel> Assets => EmbeddedModelCatalog.Presets.Concat(CrispAsrModels.Presets).Append(CrispAsrModels.Aligner);
+    private void BindDefaultFiles(AppSettings settings)
+    {
+        foreach (var file in Assets) settings.ModelFiles.TryAdd(file.Id, new(DefaultModelPath(file), ""));
+    }
+
     public void PopulateModels(AppSettings settings)
     {
-        foreach (var file in CrispAsrModels.Presets.Append(CrispAsrModels.Aligner))
-            settings.ModelFiles.TryAdd(file.Id, new(DefaultModelPath(file), ""));
+        BindDefaultFiles(settings);
         var selected = ModelProfile.Capture(settings); settings.Models[selected.Id] = selected;
         var deepSeek = ModelProfile.Capture(new AppSettings());
         settings.Models.TryAdd(deepSeek.Id, deepSeek);
@@ -84,7 +92,6 @@ public sealed class ConfigurationStore(string? root = null)
             var id = "local:" + model.Id;
             if (settings.Models.ContainsKey(id)) continue;
             var local = Snapshot(settings); local.Provider = TranslationProvider.Local; local.LocalModelId = model.Id;
-            local.ModelPath = settings.ModelFiles.GetValueOrDefault(model.Id)?.Path ?? DefaultModelPath(model);
             settings.Models[id] = ModelProfile.Capture(local);
         }
         foreach (var pipeline in settings.AllPipelines)
@@ -99,19 +106,19 @@ public sealed class ConfigurationStore(string? root = null)
         var keys = secrets.Where(key => !string.IsNullOrWhiteSpace(key)).Distinct(StringComparer.Ordinal).ToArray();
         if (keys.Length == 0) return;
         // 只检查用户可编辑的文本；字段名、数值、枚举和自动生成的版本/模型身份不是凭据输入。
-        var fields = new Dictionary<string, string>
+        var fields = new Dictionary<string, (string Label, string? Value)>
         {
-            [nameof(AppSettings.FfmpegPath)] = "FFmpeg 路径", [nameof(AppSettings.FfprobePath)] = "ffprobe 路径",
-            [nameof(AppSettings.VadPath)] = "VAD 路径", [nameof(AppSettings.AsrModel)] = "识别模型",
-            [nameof(AppSettings.SourceLanguage)] = "源语言", [nameof(AppSettings.TargetLanguage)] = "目标语言",
-            [nameof(AppSettings.TargetStyle)] = "翻译风格", [nameof(AppSettings.BaseUrl)] = "服务地址",
-            [nameof(AppSettings.CloudModel)] = "翻译模型名称", [nameof(AppSettings.ModelPath)] = "本地模型路径",
-            [nameof(AppSettings.LlamaServerPath)] = "运行程序路径", [nameof(AppSettings.AdvancedJson)] = "自定义请求参数",
-            [nameof(AppSettings.CrispProgramPath)] = "CrispASR 运行程序", [nameof(AppSettings.CrispModelPath)] = "CrispASR 模型路径",
-            [nameof(AppSettings.CrispAlignerPath)] = "对齐模型路径"
+            [nameof(AppSettings.FfmpegPath)] = ("FFmpeg 路径", settings.FfmpegPath), [nameof(AppSettings.FfprobePath)] = ("ffprobe 路径", settings.FfprobePath),
+            [nameof(AppSettings.VadPath)] = ("VAD 路径", settings.VadPath), [nameof(AppSettings.AsrModel)] = ("识别模型", settings.AsrModel),
+            [nameof(AppSettings.SourceLanguage)] = ("源语言", settings.SourceLanguage), [nameof(AppSettings.TargetLanguage)] = ("目标语言", settings.TargetLanguage),
+            [nameof(AppSettings.TargetStyle)] = ("翻译风格", settings.TargetStyle), [nameof(AppSettings.BaseUrl)] = ("服务地址", settings.BaseUrl),
+            [nameof(AppSettings.CloudModel)] = ("翻译模型名称", settings.CloudModel), [nameof(AppSettings.ModelPath)] = ("本地模型路径", settings.ModelPath),
+            [nameof(AppSettings.LlamaServerPath)] = ("运行程序路径", settings.LlamaServerPath), [nameof(AppSettings.AdvancedJson)] = ("自定义请求参数", settings.AdvancedJson),
+            [nameof(AppSettings.CrispProgramPath)] = ("CrispASR 运行程序", settings.CrispProgramPath), [nameof(AppSettings.CrispModelPath)] = ("CrispASR 模型路径", settings.CrispModelPath),
+            [nameof(AppSettings.CrispAlignerPath)] = ("对齐模型路径", settings.CrispAlignerPath)
         };
-        foreach (var (name, label) in fields)
-            CheckField(name, (string?)typeof(AppSettings).GetProperty(name)!.GetValue(settings), label);
+        foreach (var (name, field) in fields)
+            CheckField(name, field.Value, field.Label);
         var index = 0;
         foreach (var file in settings.ModelFiles.Values) Check(file.Path, $"模型文件 {++index} / 路径");
         index = 0;
@@ -121,7 +128,7 @@ public sealed class ConfigurationStore(string? root = null)
             Check(model.Name, label + " / 名称");
             foreach (var (name, value) in model.Parameters)
                 if (fields.TryGetValue(name, out var field) && value.ValueKind == JsonValueKind.String)
-                    CheckField(name, value.GetString(), label + " / " + field);
+                    CheckField(name, value.GetString(), label + " / " + field.Label);
         }
         index = 0;
         foreach (var pipeline in settings.PipelineLibrary.Values)
@@ -169,39 +176,102 @@ public sealed class ConfigurationStore(string? root = null)
     }
     public static AppSettings Snapshot(AppSettings settings)
     {
-        var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(settings))!;
+        var node = JsonSerializer.SerializeToNode(settings, DesktopJson.Default.AppSettings)!;
         node[nameof(AppSettings.SchemaVersion)] = AppSettings.CurrentSchemaVersion;
-        return node.Deserialize<AppSettings>()!;
+        return node.Deserialize(DesktopJson.Default.AppSettings)!;
     }
     public static AppSettings? ReadSnapshot(JsonElement? json)
     {
         if (json is not { } value) return null;
-        var node = System.Text.Json.Nodes.JsonNode.Parse(PipelineSettingsMigration.Upgrade(value).GetRawText())!.AsObject();
-        // 缺字段的历史快照保持原有重试，不能套用新建配置的默认值。
-        node[nameof(AppSettings.OptimizeRetryRequests)] ??= false;
-        return ReadSpeechSettings(node);
-    }
-    private static AppSettings ReadSpeechSettings(JsonObject node)
-    {
-        var settings = node.Deserialize<AppSettings>() ?? throw new InvalidDataException("设置内容无效。");
-        // 只承接原有单模型字段；新快照直接保存独立资产和实际分片参数。
-        if (node[nameof(AppSettings.CrispModelPath)]?.GetValue<string>() is { } model)
-            settings.ModelFiles.TryAdd(settings.CrispModelId, new(model, ""));
-        if (node[nameof(AppSettings.CrispAlignerPath)]?.GetValue<string>() is { } aligner)
-            settings.ModelFiles.TryAdd(CrispAsrModels.Aligner.Id, new(aligner, ""));
-        if (!settings.AsrChunkProfiles.ContainsKey(settings.RecognitionModelKey) && node.ContainsKey(nameof(AppSettings.ChunkTargetSeconds)))
+        var settings = ReadSettings(JsonNode.Parse(value.GetRawText())!.AsObject());
+        // 步骤已经解析了模型，重翻复用同一份参数，不再持久化完整模型库。
+        if (value.TryGetProperty("Provider", out _) && settings.Models.Count == 0)
         {
-            var local = settings.SpeechProvider == SpeechProvider.CrispASR;
-            double Read(string name, double fallback) => node[name]?.GetValue<double>() ?? fallback;
-            settings.AsrChunkProfiles[settings.RecognitionModelKey] = new ChunkPlannerOptions
-            {
-                TargetDuration = TimeSpan.FromSeconds(Math.Min(local ? 30 : double.MaxValue, Read(nameof(AppSettings.ChunkTargetSeconds), 180))),
-                MaximumDuration = TimeSpan.FromSeconds(Math.Min(local ? 30 : double.MaxValue, Read(nameof(AppSettings.ChunkMaximumSeconds), 300))),
-                SearchRadius = TimeSpan.FromSeconds(Math.Min(local ? 5 : double.MaxValue, Read(nameof(AppSettings.ChunkSearchSeconds), 30))),
-                ForcedOverlap = TimeSpan.FromMilliseconds(Read(nameof(AppSettings.OverlapMs), 250))
-            };
+            var model = ModelProfile.Capture(settings);
+            settings.Models[model.Id] = model;
+            settings.ExecutionModels[TaskStage.Translation] = settings.ExecutionModels[TaskStage.Subtitles] = model.Id;
         }
         return settings;
+    }
+
+    public static JsonElement BatchSnapshot(AppSettings settings)
+    {
+        var node = JsonSerializer.SerializeToNode(settings, DesktopJson.Default.AppSettings)!.AsObject();
+        foreach (var key in node.Select(p => p.Key).Where(k => k.EndsWith("Path", StringComparison.Ordinal)).ToArray()) node.Remove(key);
+        node.Remove("ModelFiles"); node.Remove("ModelSha256");
+        foreach (var name in ModelProfile.Fields) node.Remove(name);
+        var pipeline = settings.GetPipeline();
+        node["PipelineLibrary"] = SubtitlePipelinePresets.IsBuiltIn(pipeline.Id) ? new JsonObject() :
+            new JsonObject { [pipeline.Id] = JsonSerializer.SerializeToNode(pipeline, DesktopJson.Default.SubtitlePipelineProfile) };
+        node["TaskPipelineId"] = pipeline.Id;
+        node.Remove("PipelineModelDefaults");
+        var models = new JsonObject(); var execution = new JsonObject();
+        foreach (var step in TaskStagePlan.Steps().Where(k => StageExecutionPolicy.NeedsModel(k, settings)))
+        {
+            var id = settings.StepModelId(step);
+            if (id is null || !settings.Models.TryGetValue(id, out var model)) continue;
+            execution[step.ToString()] = id;
+            models[id] = JsonSerializer.SerializeToNode(model, DesktopJson.Default.ModelProfile);
+        }
+        node["ExecutionModels"] = execution; node["Models"] = models;
+        return JsonSerializer.SerializeToElement(node, DesktopJson.Default.JsonObject);
+    }
+
+    public static JsonElement ProjectOptions(AppSettings settings)
+    {
+        var node = new JsonObject
+        {
+            ["TaskPipelineId"] = settings.GetPipeline().Id, ["SourceLanguage"] = settings.SourceLanguage,
+            ["SourceCode"] = settings.SourceCode, ["TargetLanguage"] = settings.TargetLanguage, ["TargetStyle"] = settings.TargetStyle,
+            ["SpeechProvider"] = (int)settings.SpeechProvider, ["AsrModel"] = settings.AsrModel, ["CrispModelId"] = settings.CrispModelId
+        };
+        return JsonSerializer.SerializeToElement(node, DesktopJson.Default.JsonObject);
+    }
+
+    public static AppSettings ForProject(Cuelify.Core.Projects.ProjectDocument project, AppSettings global)
+    {
+        var settings = Snapshot(global);
+        if (ReadSnapshot(project.Options) is { } saved)
+        {
+            settings.TaskPipelineId = saved.TaskPipelineId;
+            settings.SourceLanguage = saved.SourceLanguage; settings.SourceCode = saved.SourceCode;
+            settings.TargetLanguage = saved.TargetLanguage; settings.TargetStyle = saved.TargetStyle;
+            settings.SpeechProvider = saved.SpeechProvider; settings.AsrModel = saved.AsrModel; settings.CrispModelId = saved.CrispModelId;
+        }
+        settings.ExecutionModels = new(project.ModelOverrides);
+        return settings;
+    }
+
+    internal static AppSettings WithAssets(AppSettings settings, AppSettings assets)
+    {
+        settings.FfmpegPath = assets.FfmpegPath; settings.FfprobePath = assets.FfprobePath; settings.VadPath = assets.VadPath;
+        settings.LlamaServerPath = assets.LlamaServerPath; settings.CrispProgramPath = assets.CrispProgramPath;
+        settings.ModelFiles = new(assets.ModelFiles);
+        if (settings.ModelFiles.TryGetValue(settings.LocalModelId, out var file))
+        {
+            settings.ModelPath = file.Path; settings.ModelSha256 = file.Sha256;
+        }
+        return settings;
+    }
+
+    private static AppSettings ReadSettings(JsonObject node)
+    {
+        // 源生成反序列化会把缺少的 init 属性设为零值。步骤快照有意只存本步骤字段，
+        // 读取时恢复原记录的初始化值，保留显式的零、空值和历史配置。
+        if (node[nameof(AppSettings.PipelineLibrary)] is JsonObject library)
+            foreach (var profile in library.Select(pair => pair.Value).OfType<JsonObject>())
+            {
+                if (profile[nameof(SubtitlePipelineProfile.Translation)] is JsonObject prompt)
+                    JsonDefaults.FillMissing(prompt, new PromptProfile("", "", "", false), DesktopJson.Default.PromptProfile);
+                if (profile[nameof(SubtitlePipelineProfile.Segmentation)] is JsonObject stage)
+                    JsonDefaults.FillMissing(stage, new PipelineStage("", ""), DesktopJson.Default.PipelineStage);
+                JsonDefaults.FillMissing(profile, new SubtitlePipelineProfile("", SegmentationMethod.Program), DesktopJson.Default.SubtitlePipelineProfile);
+            }
+        if (node[nameof(AppSettings.AsrChunkProfiles)] is JsonObject chunks)
+            foreach (var options in chunks.Select(pair => pair.Value).OfType<JsonObject>())
+                JsonDefaults.FillMissing(options, new ChunkPlannerOptions(), DesktopJson.Default.ChunkPlannerOptions);
+
+        return node.Deserialize(DesktopJson.Default.AppSettings) ?? throw new InvalidDataException("设置内容无效。");
     }
     public static void Validate(AppSettings settings, bool validateAllProfiles = true, Cuelify.Core.Projects.TaskStage? step = null)
     {

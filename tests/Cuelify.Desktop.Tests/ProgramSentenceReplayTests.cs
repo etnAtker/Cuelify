@@ -30,7 +30,10 @@ public sealed class ProgramSentenceReplayTests
         var output = Path.Combine(Path.GetFullPath(Environment.GetEnvironmentVariable("CUELIFY_SENTENCE_ARTIFACTS")!), "replay-" + Guid.NewGuid().ToString("N"));
         Assert.False(output.StartsWith(media + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
         var taskHash = await AtomicFile.HashFileAsync(taskPath, default);
-        var task = await AtomicFile.ReadJsonAsync<MediaTaskDocument>(taskPath, default) ?? throw new InvalidDataException("项目任务缺失。");
+        var mediaDirectory = new DirectoryInfo(media);
+        var project = mediaDirectory.Parent!.Parent!;
+        var store = new ProjectStore(project.Parent!.Parent!.FullName);
+        var task = await store.ReadTaskAsync(project.Name, mediaDirectory.Name);
         var settings = ConfigurationStore.ReadSnapshot(task.Subtitles.Settings) ?? throw new InvalidDataException("分句快照缺失。");
         Assert.Equal(SegmentationMethod.Program, settings.GetPipeline().Method);
         string SourcePath(string relative)
@@ -49,7 +52,7 @@ public sealed class ProgramSentenceReplayTests
         var asr = await AtomicFile.ReadJsonAsync<TranscriptionResult>(sourcePaths["Asr"], default) ?? throw new InvalidDataException("识别词缓存缺失。");
         var existing = await AtomicFile.ReadJsonAsync<SubtitlePipelineResult>(sourcePaths["Subtitles"], default) ?? throw new InvalidDataException("原分句结果缺失。");
         var originalWords = asr.Words.ToArray();
-        await using var jobs = new DesktopJobService(output);
+        await using var jobs = new DesktopJobService();
         var result = await jobs.GenerateStageAsync(asr, settings, "", output, false, null, new Progress<TranslationProgress>(), default);
         Assert.Equal(0, result.EngineCalls); result.ValidateSource(asr.Words.Count);
         Assert.Equal(originalWords, asr.Words);
@@ -74,7 +77,7 @@ public sealed class ProgramSentenceReplayTests
             OriginalWordsUnchanged = true, TextMatchesSourceIgnoringDisplayWhitespace = true, ContinuousRangesValidated = true,
             SrtSerialized = true, OriginalFilesUnchanged = true, SourceHashes = sourceHashes,
             NewAsrRequests = 0, NewModelRequests = result.EngineCalls, NewTranslationRequests = 0 };
-        await AtomicFile.WriteJsonAsync(Path.Combine(output, "evidence.json"), evidence, default);
+        await AtomicFile.WriteJsonAsync(Path.Combine(output, "evidence.json"), System.Text.Json.JsonSerializer.SerializeToElement(evidence), default);
         Console.WriteLine($"Words={asr.Words.Count}, old cues={existing.Cues.Count}, new cues={result.Cues.Count}, output={output}");
     }
 }

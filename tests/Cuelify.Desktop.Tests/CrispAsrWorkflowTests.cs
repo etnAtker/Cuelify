@@ -22,7 +22,7 @@ public sealed class CrispAsrWorkflowTests
         Assert.Equal(TimeSpan.FromMilliseconds(settings.OverlapMs), settings.RecognitionChunks().ForcedOverlap);
         Assert.Equal(before, ProjectTaskService.ConfigurationIdentity(TaskStage.Subtitles, settings));
         var snapshot = ConfigurationStore.ReadSnapshot(StageSettingsSnapshot.Capture(TaskStage.Asr, settings))!;
-        Assert.Equal(SpeechProvider.CrispASR, snapshot.SpeechProvider); Assert.Equal(settings.CrispAlignerPath, snapshot.CrispAlignerPath);
+        Assert.Equal(SpeechProvider.CrispASR, snapshot.SpeechProvider); Assert.Empty(snapshot.CrispAlignerPath);
         Assert.DoesNotContain("LlamaServerPath", StageSettingsSnapshot.Capture(TaskStage.Asr, settings).GetRawText());
         Assert.Equal(SpeechProvider.CrispASR, ConfigurationStore.ReadSnapshot(StageSettingsSnapshot.Capture(TaskStage.Chunking, settings))!.SpeechProvider);
         settings.SourceLanguage = "日语"; settings.SourceCode = "jpn"; Assert.Equal("ja", settings.CrispOptions().LanguageCode);

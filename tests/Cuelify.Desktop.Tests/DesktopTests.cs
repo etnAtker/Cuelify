@@ -110,7 +110,7 @@ public sealed class DesktopTests
     {
         using var fixture = new Fixture();
         await AtomicFile.WriteJsonAsync(Path.Combine(fixture.Root, "settings.json"),
-            new AppSettings { SourceCode = "eng", SourceLanguage = "日语" }, CancellationToken.None);
+            System.Text.Json.JsonSerializer.SerializeToElement(new AppSettings { SourceCode = "eng", SourceLanguage = "日语" }), CancellationToken.None);
         await using var model = fixture.Model(); await model.InitializeCommand.ExecuteAsync(null);
         Assert.Equal("日语", model.DefaultSourceLanguage); Assert.Equal("日语", model.TaskSourceLanguage);
         model.InputPath = "fixture.mp4"; await model.RunCommand.ExecuteAsync(null);
@@ -252,7 +252,7 @@ public sealed class DesktopTests
         model.Workspace.SettingsCommand.Execute(null);
         Assert.Equal("自动识别", model.Workspace.SourceDraft);
         Assert.True(model.Workspace.SettingsDialog); model.Workspace.CloseDialogCommand.Execute(null);
-        Assert.True(workspace.FindControl<Button>("MediaSettingsButton")!.IsEffectivelyVisible);
+        Assert.True(workspace.FindControl<Button>("ProjectSettingsButton")!.IsEffectivelyVisible);
         model.ShowSettingsCommand.Execute(null);
         for (var section = 0; section < 4; section++) { model.SettingsSectionIndex = section; await Capture("设置-" + section); }
         model.ShowLogsCommand.Execute(null); await Capture("日志");
@@ -723,6 +723,7 @@ internal sealed class FakeDialogs : IWindowDialogs
 }
 internal sealed class FakeJobs : IDesktopJobService
 {
+    public void ValidateAssets(Cuelify.Core.Projects.TaskStage kind, AppSettings settings, string inputPath) { }
     public TaskCompletionSource PreparationStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource ReleasePreparation { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource ProbeStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

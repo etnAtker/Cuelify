@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Text.Json;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -21,7 +20,7 @@ public partial class MediaTaskItem(MediaTaskDocument document) : ObservableObjec
         Document.Stages.Any(s => s.NeedsUpdate) ? "需更新" : Document.Stages.Any(s => s.State is ProcessingState.Failed or ProcessingState.PartialFailure) ? "有失败部分" :
         Document.Translation.IsReady ? "已完成" : Document.Stages.Any(s => s.State is ProcessingState.Interrupted or ProcessingState.Cancelled) ? "已中断" :
         Document.Asr.IsReady ? "识别完成" : Document.Stages.Any(s => s.Version.Length > 0) ? "待继续" : "未开始";
-    public string Detail => $"{(Document.Duration is { } duration ? duration.ToString(@"hh\:mm\:ss") : "时长待读取")} · {ConfigurationStore.ReadSnapshot(Document.Options)?.TargetLanguage ?? "中文"}";
+    public string Detail => Document.Duration?.ToString(@"hh\:mm\:ss") ?? "时长待读取";
     public string Summary => $"分片：{Describe(Document.Chunking)} · ASR：{Describe(Document.Asr)} · 翻译：{Describe(Document.Translation)}";
     public static string Describe(StageRecord stage) => StateText(stage.State) + (stage.ResultUnavailable ? " · 结果不可用" : stage.NeedsUpdate ? " · 需更新" : "");
     private static string StateText(ProcessingState state) => state switch
@@ -63,7 +62,7 @@ public partial class MainWindowViewModel
     public string AsrSummary => SelectedMedia is null ? "未开始" : MediaTaskItem.Describe(SelectedMedia.Document.Asr);
     public string SubtitlesSummary => SelectedMedia is null ? "未开始" : MediaTaskItem.Describe(SelectedMedia.Document.Subtitles);
     public string TranslationSummary => SelectedMedia is null ? "未开始" : MediaTaskItem.Describe(SelectedMedia.Document.Translation);
-    public bool HasPreviousTranslation => SelectedMedia is not null && (SelectedMedia.Document.Translation.PreviousResultPath.Length > 0 ||
+    public bool HasPreviousTranslation => SelectedMedia is not null && (SelectedMedia.Document.Translation.PreviousVersionId.Length > 0 ||
         SelectedMedia.Document.Translation.NeedsUpdate && SelectedMedia.Document.Translation.ResultPath.Length > 0);
     public string ProjectSummary => IsImporting ? "正在读取媒体信息…" : $"共 {MediaTasks.Count} 个媒体 · 完成 {MediaTasks.Count(m => m.Document.Translation.IsReady)} 个";
     public bool TaskOptionsChanged
@@ -90,6 +89,32 @@ public partial class MainWindowViewModel
                 Step = WorkflowStep.Results;
             });
     }
+
+    [RelayCommand]
+    private async Task DeleteProjectAsync(ProjectListItem item)
+    {
+        if (!CanManageProject) return;
+        try
+        {
+            var project = item.Document;
+            var directory = _projects.ProjectDirectory(project.Id);
+            var bytes = await Task.Run(() => new DirectoryInfo(directory)
+                .EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
+                .Sum(file => file.Length));
+            if (!await _dialogs.ConfirmAsync($"永久删除项目「{project.Name}」？\n{directory}\n将删除全部处理结果、历史版本和缓存，共 {bytes / 1048576d:N1} MB。原媒体和已导出的字幕保留。此操作无法撤销。") || !CanManageProject) return;
+            using var feedback = BeginFeedback("正在删除项目…");
+            await _projects.DeleteProjectAsync(project);
+            Projects.Remove(project); _projectMediaCache.Remove(project.Id);
+            if (SelectedProject == project)
+            {
+                _openedProject = null; SelectedProject = null; MediaTasks.Clear(); SelectedMedia = null;
+                await _navigationTask; await SaveWorkspaceAsync();
+            }
+            RefreshProjectList();
+        }
+        catch (Exception error) { ReportError(error); }
+    }
+
     private async Task LoadProjectsAsync()
     {
         Projects.Clear(); foreach (var project in await _projects.ListAsync()) Projects.Add(project);
@@ -104,10 +129,14 @@ public partial class MainWindowViewModel
             _loadingProjects = true; SelectedProject = previous; _loadingProjects = false;
             await OpenProjectAsync(previous, workspace?.MediaId);
         }
-        await RefreshProjectListAsync();
+        RefreshProjectList();
     }
+    [ObservableProperty] private string importNotice = "";
+    [RelayCommand] private void DismissImportNotice() => ImportNotice = "";
+
     partial void OnSelectedProjectChanged(ProjectDocument? value)
     {
+        ImportNotice = "";
         if (_loadingProjects) return;
         _navigation = NavigateProjectAsync(value, _navigation);
     }
@@ -124,6 +153,16 @@ public partial class MainWindowViewModel
     {
         using var feedback = BeginFeedback($"正在打开项目：{project.Name}…");
         using var projectLock = _operationProject?.Id == project.Id && IsBusy ? null : _projects.AcquireProject(project.Id);
+        if (projectLock is not null)
+        {
+            var latest = await _projects.ReadProjectAsync(project.Id);
+            if (SelectedProject != project) return;
+            if (latest.Revision != project.Revision)
+            {
+                Projects[Projects.IndexOf(project)] = latest;
+                _loadingProjects = true; SelectedProject = project = latest; _loadingProjects = false;
+            }
+        }
         var items = new List<MediaTaskItem>();
         foreach (var id in project.MediaIds)
         {
@@ -133,7 +172,6 @@ public partial class MainWindowViewModel
                 { var active = activeItems.FirstOrDefault(i => i.Document.Id == id); if (active is not null) { items.Add(active); continue; } }
                 var task = await _projects.LoadTaskAsync(project.Id, id);
                 ProjectTaskService.RefreshValidity(task);
-                await _projects.SaveTaskAsync(project.Id, task);
                 items.Add(new(task));
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { ReportError(e); }
@@ -144,10 +182,10 @@ public partial class MainWindowViewModel
         MediaTasks.Clear(); SelectedMedia = null;
         foreach (var item in items) MediaTasks.Add(item);
         project.LastOpenedAt = DateTimeOffset.UtcNow; ProjectName = project.Name;
-        if (!IsBusy || _operationProject?.Id != project.Id)
+        if (projectLock is not null && project.Batch is { State: ProcessingState.Running } batch)
         {
-            if (project.Batch is { State: ProcessingState.Running } batch)
-            { batch.State = ProcessingState.Interrupted; foreach (var entry in batch.Items.Where(i => i.State == ProcessingState.Running)) entry.State = ProcessingState.Interrupted; }
+            batch.State = ProcessingState.Interrupted;
+            foreach (var entry in batch.Items.Where(i => i.State == ProcessingState.Running)) entry.State = ProcessingState.Interrupted;
             await _projects.SaveAsync(project);
         }
         SelectedMedia = MediaTasks.FirstOrDefault(m => m.Document.Id == mediaId) ?? MediaTasks.FirstOrDefault();
@@ -157,6 +195,7 @@ public partial class MainWindowViewModel
     private Task _navigationTask = Task.CompletedTask;
     partial void OnSelectedMediaChanged(MediaTaskItem? value)
     {
+        CancelPendingRun();
         if (_settingMedia) return;
         _navigationTask = RestoreSelectedTaskAsync(value);
     }
@@ -189,11 +228,11 @@ public partial class MainWindowViewModel
             if (_loadedMediaId != task.Id) SetRows([]);
             _loadedMediaId = task.Id;
             InputPath = task.InputPath; _jobInputPath = task.InputPath;
-            _taskOptionBase = ConfigurationStore.ReadSnapshot(task.Options) ?? ConfigurationStore.ReadSnapshot(project.DefaultSettings) ?? ConfigurationStore.Snapshot(_savedSettings);
+            _taskOptionBase = ProjectSettings(project);
             TaskProviderIndex = (int)_taskOptionBase.Provider; TaskSourceLanguage = _taskOptionBase.SourceLanguage; TaskTargetLanguage = _taskOptionBase.TargetLanguage;
             _taskPipelineId = _taskOptionBase.GetPipeline().Id; RefreshTaskPipelines();
             var active = task.Translation.Settings ?? task.Subtitles.Settings ?? task.Asr.Settings;
-            _jobSettings = ConfigurationStore.ReadSnapshot(active);
+            _jobSettings = ConfigurationStore.ReadSnapshot(active) is { } recorded ? ConfigurationStore.WithAssets(recorded, _savedSettings) : null;
             ProjectTaskService.RefreshValidity(task);
             _currentRows.Set(SubtitleRowsViewModel.Project(translated?.Cues ?? generated?.Cues ?? [], task.Translation, translated?.Ranges ?? generated?.Ranges));
             OnPropertyChanged(nameof(ResultSummary)); OnPropertyChanged(nameof(HasRows));
@@ -219,7 +258,7 @@ public partial class MainWindowViewModel
         foreach (var item in MediaTasks) item.Refresh();
         if (SelectedProject is not null) _projectMediaCache[SelectedProject.Id] = MediaTasks.ToList();
         Workspace.Refresh();
-        OnPropertyChanged(nameof(CurrentMediaSettings)); OnPropertyChanged(nameof(HasWorkspaceError));
+        OnPropertyChanged(nameof(CurrentProjectSettings)); OnPropertyChanged(nameof(HasWorkspaceError));
         foreach (var name in new[] { nameof(HasProject), nameof(HasMedia), nameof(CanManageProject), nameof(CanBatch), nameof(CanOperateStage),
             nameof(ProjectSummary), nameof(ChunkingSummary), nameof(AsrSummary), nameof(SubtitlesSummary), nameof(TranslationSummary),
             nameof(HasPreviousTranslation), nameof(TaskOptionsChanged), nameof(RunButtonText) }) OnPropertyChanged(name);
@@ -232,12 +271,12 @@ public partial class MainWindowViewModel
     {
         try
         {
-            var project = new ProjectDocument { Name = string.IsNullOrWhiteSpace(ProjectName) ? "新项目" : ProjectName.Trim() };
+            var project = new ProjectDocument { Options = ConfigurationStore.ProjectOptions(_savedSettings), Name = string.IsNullOrWhiteSpace(ProjectName) ? "新项目" : ProjectName.Trim() };
             using var projectLock = _projects.AcquireProject(project.Id);
             await _projects.SaveAsync(project); Projects.Insert(0, project);
             _loadingProjects = true; SelectedProject = project; _openedProject = project; _loadingProjects = false;
             MediaTasks.Clear(); SelectedMedia = null; await _navigationTask; await SaveWorkspaceAsync(); RefreshProjectState();
-            await RefreshProjectListAsync();
+            RefreshProjectList();
         }
         catch (Exception e) { ReportError(e); }
     }
@@ -259,7 +298,7 @@ public partial class MainWindowViewModel
     private async Task AddMediaAsync()
     {
         try { await AddMediaPathsAsync(await _dialogs.OpenMediaAsync("添加音视频", ["*.mp4", "*.mkv", "*.mov", "*.mp3", "*.wav", "*.flac", "*.m4a", "*.aac", "*.ogg", "*.webm"])); }
-        catch (Exception e) { ReportError(e); }
+        catch (Exception e) { ReportMediaImportError(e); }
     }
     public async Task AddMediaPathsAsync(IReadOnlyList<string> paths)
     {
@@ -270,6 +309,8 @@ public partial class MainWindowViewModel
         var project = SelectedProject;
         using var projectLock = _projects.AcquireProject(project.Id);
         var projectItems = MediaTasks.ToList();
+        var options = ProjectSettings(project);
+        ImportNotice = "";
         IsImporting = true;
         try
         {
@@ -286,10 +327,10 @@ public partial class MainWindowViewModel
             try
             {
                 var full = Path.GetFullPath(path);
+                _projects.ValidateSource(full);
                 var duplicate = projectItems.FirstOrDefault(m => string.Equals(m.Document.InputPath, full, StringComparison.OrdinalIgnoreCase));
                 if (duplicate is not null) { first ??= duplicate; notices.Add($"{duplicate.Name} 已在项目中。"); completed++; continue; }
-                var options = SavedWorkspaceSettings; options.TaskPipelineId = null;
-                var task = new MediaTaskDocument { InputPath = full, Options = JsonSerializer.SerializeToElement(options) };
+                var task = new MediaTaskDocument { InputPath = full };
                 var info = await _jobs.ProbeAsync(full, options, token);
                 task.Duration = info.Duration;
                 await _projects.SaveTaskAsync(project.Id, task); project.MediaIds.Add(task.Id);
@@ -303,14 +344,18 @@ public partial class MainWindowViewModel
             finally { Activity.Update("读取媒体信息", new(completed, paths.Count, Failed: failed) { Unit = "个文件", ShowWaiting = true }); }
         }
         _projectMediaCache[project.Id] = projectItems;
-        await _projects.SaveAsync(project);
         if (first is not null && SelectedProject == project) SelectedMedia = first;
-        await _navigationTask; Error = string.Join("\n", notices); await RefreshProjectListAsync(); RefreshProjectState();
+        await _navigationTask; Error = Sanitize(string.Join("\n", notices)); RefreshProjectList(); RefreshProjectState();
         }, probing: true);
+        if (SelectedProject == project) ImportNotice = Error;
         }
         finally { IsImporting = false; }
     }
-    public void ReportMediaImportError(Exception exception) => ReportError(exception);
+    public void ReportMediaImportError(Exception exception)
+    {
+        ReportError(exception);
+        ImportNotice = Error;
+    }
     private async Task<MediaTaskItem> EnsureTaskAsync()
     {
         await _navigation; await _navigationTask;
@@ -318,13 +363,14 @@ public partial class MainWindowViewModel
         var input = InputPath; var options = TaskSettings(); ConfigurationStore.ValidateSecrets(options, Secrets);
         if (SelectedProject is null)
         {
-            var project = new ProjectDocument();
+            var project = new ProjectDocument { Options = ConfigurationStore.ProjectOptions(options) };
             using var newProjectLock = _projects.AcquireProject(project.Id);
             await _projects.SaveAsync(project); Projects.Insert(0, project);
             _loadingProjects = true; SelectedProject = project; _openedProject = project; _loadingProjects = false;
         }
         using var projectLock = _projects.AcquireProject(SelectedProject.Id);
-        var task = new MediaTaskDocument { InputPath = Path.GetFullPath(input), Options = JsonSerializer.SerializeToElement(options) };
+        _projects.ValidateSource(input);
+        var task = new MediaTaskDocument { InputPath = Path.GetFullPath(input) };
         await _projects.SaveTaskAsync(SelectedProject.Id, task); SelectedProject.MediaIds.Add(task.Id); await _projects.SaveAsync(SelectedProject);
         var item = new MediaTaskItem(task); MediaTasks.Add(item);
         _settingMedia = true; SelectedMedia = item; _settingMedia = false;
@@ -348,7 +394,7 @@ public partial class MainWindowViewModel
         var item = target ?? await EnsureTaskAsync(); var project = _operationProject ?? SelectedProject!;
         _operationProject = project;
         if (SelectedMedia == item && kind is null) { Page = AppPage.Workspace; Workspace.SelectedStep = Workspace.Steps.FirstOrDefault(s => s.Kind == TaskStage.Translation); }
-        var settings = overrideSettings ?? (SelectedMedia == item ? TaskSettings() : ConfigurationStore.ReadSnapshot(item.Document.Options) ?? TaskSettings());
+        var settings = overrideSettings ?? (SelectedMedia == item ? TaskSettings() : ProjectSettings(project));
         await RunMediaCoreAsync(project, item, settings, kind, mode, selectedIds, StageOperation.Generate, token, saveOptions: overrideSettings is null);
     }
     private bool CanRunStage(string? operation)
@@ -366,7 +412,6 @@ public partial class MainWindowViewModel
             throw new ArgumentException("处理操作无效。");
         var item = SelectedMedia!; var settings = TaskSettings();
         if (mode == ProcessingMode.Restart && !await _dialogs.ConfirmAsync("重新执行本步骤？旧结果将保留为上一版本。识别及云端翻译可能产生费用。", token)) return;
-        item.Document.Options = JsonSerializer.SerializeToElement(settings);
         await RunCurrentTaskAsync(token, kind, mode, overrideSettings: settings, target: item);
     }, mediaJob: true);
     [RelayCommand(CanExecute = nameof(CanBatch))]
@@ -388,9 +433,11 @@ public partial class MainWindowViewModel
         {
             var task = SelectedMedia.Document;
             var stale = task.Translation.NeedsUpdate;
-            var result = await _projects.ReadResultAsync<TranslationResult>(SelectedProject.Id, task.Id, stale ? task.Translation.ResultPath : task.Translation.PreviousResultPath)
+            var version = stale ? task.Translation : (await _projects.VersionsAsync(SelectedProject.Id, task, TaskStage.Translation))
+                .FirstOrDefault(v => v.Version == task.Translation.PreviousVersionId) ?? throw new InvalidDataException("上一版本记录缺失。");
+            var result = await _projects.ReadResultAsync<TranslationResult>(SelectedProject.Id, task.Id, version.ResultPath)
                 ?? throw new InvalidDataException("上一版本结果缺失。");
-            var settings = ConfigurationStore.ReadSnapshot(stale ? task.Translation.Settings : task.Translation.PreviousSettings) ?? throw new InvalidDataException("上一版本配置缺失。");
+            var settings = ConfigurationStore.ReadSnapshot(version.Settings) ?? throw new InvalidDataException("上一版本配置缺失。");
             var path = await _exporter.ExportAsync(task.InputPath, settings.TargetLanguage, result.Cues,
                 () => true, () => BeginFeedback("正在导出 SRT 字幕…"), previous: true);
             if (path is not null) AddLog("SRT 已导出：" + path);

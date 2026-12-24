@@ -78,7 +78,7 @@ public partial class MainWindowViewModel
         await _jobs.ReleaseEmbeddedModelAsync();
         var model = SelectedEmbeddedModel;
         var progress = ModelProgress(token);
-        var file = await Task.Run(() => _downloads.DownloadAsync(model, _store.Root, progress, token), token);
+        var file = await Task.Run(() => _downloads.DownloadAsync(model, _store.ModelsRoot, progress, token), token);
         ApplyModelFile(file); ModelDownloadStatus = "模型已下载并校验，保存设置后用于新的处理。";
         AddLog($"模型已下载并校验：{model.Name}。");
     });

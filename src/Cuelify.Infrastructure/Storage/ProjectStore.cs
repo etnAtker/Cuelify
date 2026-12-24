@@ -1,25 +1,71 @@
 using Cuelify.Core.Projects;
-using Cuelify.Core.Translation;
 using Cuelify.Infrastructure.Transcription;
-using System.Text.Json;
 
 namespace Cuelify.Infrastructure.Storage;
 
-public sealed partial class ProjectStore(string root)
+public sealed class ProjectStore(string root)
 {
-    public string Root { get; } = Path.GetFullPath(root);
+    public string Root { get; } = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     public List<string> Notices { get; } = [];
-    private string ProjectsRoot => Path.Combine(Root, "Projects");
+    public string ProjectsRoot => Path.Combine(Root, "Projects");
     private static string Id(string id) => Guid.TryParseExact(id, "N", out _) ? id : throw new InvalidDataException("项目或任务 ID 无效。");
     public string ProjectDirectory(string projectId) => Path.Combine(ProjectsRoot, Id(projectId));
     public string MediaDirectory(string projectId, string mediaId) => Path.Combine(ProjectDirectory(projectId), "Media", Id(mediaId));
     public string StageDirectory(string projectId, string mediaId, TaskStage stage, string version) =>
-        Path.Combine(MediaDirectory(projectId, mediaId), "Results", stage.ToString(), Id(version));
+        Path.Combine(MediaDirectory(projectId, mediaId), stage.ToString(), Id(version));
     public FileStream AcquireProject(string projectId)
     {
-        var directory = ProjectDirectory(projectId); Directory.CreateDirectory(directory);
+        var directory = ProjectDirectory(projectId);
+        Directory.CreateDirectory(directory);
         return new(Path.Combine(directory, "project.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
+    public void ValidateSource(string path)
+    {
+        if (Path.GetFullPath(path).StartsWith(ProjectsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("原媒体请放在项目数据目录以外。");
+    }
+
+    // 只接受由本库按项目和媒体 ID 构造的目录，不跟随目录链接。
+    private void CheckDirectory(string path)
+    {
+        for (var dir = new DirectoryInfo(path); dir.FullName != Root; dir = dir.Parent!)
+            if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("项目数据目录包含链接，无法删除。");
+    }
+
+    public async Task DeleteProjectAsync(ProjectDocument project)
+    {
+        var directory = ProjectDirectory(project.Id);
+        CheckDirectory(directory);
+        using (AcquireProject(project.Id))
+        {
+            var saved = await ReadProjectAsync(project.Id);
+            CheckRevision(project.Revision, saved.Revision);
+            var media = Path.Combine(directory, "Media");
+            CheckDirectory(media);
+            if (Directory.Exists(media)) await Task.Run(() => Directory.Delete(media, recursive: true));
+            foreach (var temporary in Directory.EnumerateFiles(directory, "project.json.*.tmp")) File.Delete(temporary);
+            File.Delete(Path.Combine(directory, "project.json"));
+        }
+        File.Delete(Path.Combine(directory, "project.lock"));
+        Directory.Delete(directory);
+    }
+
+    public async Task DeleteMediaAsync(ProjectDocument project, string mediaId)
+    {
+        var directory = MediaDirectory(project.Id, mediaId);
+        CheckDirectory(directory);
+        using var projectLock = AcquireProject(project.Id);
+        var saved = await ReadProjectAsync(project.Id);
+        CheckRevision(project.Revision, saved.Revision);
+        if (!saved.MediaIds.Contains(mediaId)) throw new InvalidOperationException("媒体已不在项目中。");
+        await Task.Run(() => Directory.Delete(directory, recursive: true));
+        project.MediaIds.Remove(mediaId);
+        project.Batch?.Items.RemoveAll(item => item.MediaId == mediaId);
+        if (project.Batch?.Items.Count == 0) project.Batch = null;
+        await SaveAsync(project);
+    }
+
     public async Task<IReadOnlyList<ProjectDocument>> ListAsync(CancellationToken token = default)
     {
         Notices.Clear(); var projects = new List<ProjectDocument>();
@@ -32,6 +78,7 @@ public sealed partial class ProjectStore(string root)
                 if (project is null) continue;
                 Validate(project);
                 if (Path.GetFileName(directory) != project.Id) throw new InvalidDataException("项目目录与 ID 不一致。");
+                project.LastOpenedAt = project.ModifiedAt;
                 projects.Add(project);
             }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -39,44 +86,102 @@ public sealed partial class ProjectStore(string root)
         }
         return projects.OrderByDescending(p => p.LastOpenedAt).ToArray();
     }
-    public Task SaveAsync(ProjectDocument project, CancellationToken token = default)
+    public async Task<ProjectDocument> ReadProjectAsync(string id, CancellationToken token = default)
     {
-        Validate(project); project.ModifiedAt = DateTimeOffset.UtcNow;
-        return AtomicFile.WriteJsonAsync(Path.Combine(ProjectDirectory(project.Id), "project.json"), project, token);
+        var project = await AtomicFile.ReadJsonAsync<ProjectDocument>(Path.Combine(ProjectDirectory(id), "project.json"), token)
+            ?? throw new InvalidDataException("项目已移走，请刷新项目列表。");
+        Validate(project);
+        if (project.Id != id) throw new InvalidDataException("项目目录与 ID 不一致。");
+        return project;
     }
-    public Task SaveTaskAsync(string projectId, MediaTaskDocument task, CancellationToken token = default)
+
+    // 所有编辑由项目锁串行化。修订号识别在等待锁之前读取的过期对象。
+    private static void CheckRevision(long expected, long? actual)
+    {
+        if (expected != (actual ?? 0) || actual == 0)
+            throw new InvalidOperationException("项目已在其他窗口中更改，请重新打开后再操作。");
+    }
+
+    public async Task SaveAsync(ProjectDocument project, CancellationToken token = default)
+    {
+        Validate(project);
+        var path = Path.Combine(ProjectDirectory(project.Id), "project.json");
+        var saved = await AtomicFile.ReadJsonAsync<ProjectDocument>(path, token);
+        CheckRevision(project.Revision, saved?.Revision);
+        project.ModifiedAt = DateTimeOffset.UtcNow;
+        project.Revision++;
+        try { await AtomicFile.WriteJsonAsync(path, project, token); }
+        catch { project.Revision--; throw; }
+    }
+
+    private string StagePath(string projectId, string mediaId, TaskStage kind, string version) =>
+        Path.Combine(StageDirectory(projectId, mediaId, kind, version), "stage.json");
+
+    public async Task SaveTaskAsync(string projectId, MediaTaskDocument task, CancellationToken token = default, TaskStage? changed = null)
     {
         Validate(task);
-        return AtomicFile.WriteJsonAsync(Path.Combine(MediaDirectory(projectId, task.Id), "task.json"), task, token);
+        var path = Path.Combine(MediaDirectory(projectId, task.Id), "task.json");
+        var saved = await AtomicFile.ReadJsonAsync<MediaTaskDocument>(path, token);
+        CheckRevision(task.Revision, saved?.Revision);
+        var current = new Dictionary<TaskStage, string>();
+        foreach (var kind in TaskStagePlan.Steps())
+        {
+            var stage = task.Stage(kind);
+            if (stage.Version.Length == 0)
+            {
+                if (stage.State == ProcessingState.NotStarted) continue;
+                stage.Version = Guid.NewGuid().ToString("N");
+            }
+            current[kind] = stage.Version;
+            if (changed is null || kind == changed || !File.Exists(StagePath(projectId, task.Id, kind, stage.Version)))
+                await AtomicFile.WriteJsonAsync(StagePath(projectId, task.Id, kind, stage.Version), stage, token);
+        }
+        task.CurrentVersions = current;
+        task.Revision++;
+        try { await AtomicFile.WriteJsonAsync(path, task, token); }
+        catch { task.Revision--; throw; }
     }
+
+    private static void Recover(StageRecord stage)
+    {
+        if (stage.State != ProcessingState.Running) return;
+        stage.State = ProcessingState.Interrupted;
+        stage.Error = "上次处理已中断。";
+        foreach (var unit in stage.UnitStates.Where(u => u.Value == ProcessingState.Running).Select(u => u.Key).ToArray())
+            stage.UnitStates[unit] = ProcessingState.Interrupted;
+    }
+
     public async Task<MediaTaskDocument> LoadTaskAsync(string projectId, string mediaId, CancellationToken token = default)
     {
         var task = await ReadTaskAsync(projectId, mediaId, token);
-        if (task.SchemaVersion == 1) await UpgradeTaskAsync(projectId, task, token);
-        if (task.SchemaVersion == 2) await UpgradeIndependentStagesAsync(projectId, task, token);
-        // 仅在持有项目排他锁的恢复入口调用；不会改写其他进程正在执行的任务。
-        foreach (var stage in task.Stages.Where(s => s.State == ProcessingState.Running))
-        {
-            stage.State = ProcessingState.Interrupted; stage.Error = "上次处理已中断。";
-            foreach (var unit in stage.UnitStates.Where(u => u.Value == ProcessingState.Running).Select(u => u.Key).ToArray())
-                stage.UnitStates[unit] = ProcessingState.Interrupted;
-        }
+        foreach (var stage in task.Stages) Recover(stage);
         return task;
     }
+
     public async Task<MediaTaskDocument> ReadTaskAsync(string projectId, string mediaId, CancellationToken token = default)
     {
         var task = await AtomicFile.ReadJsonAsync<MediaTaskDocument>(Path.Combine(MediaDirectory(projectId, mediaId), "task.json"), token)
             ?? throw new InvalidDataException("媒体任务记录缺失。");
+        if (task.Id != mediaId || task.SchemaVersion != 4 || task.CurrentVersions is null)
+            throw new InvalidDataException("媒体目录或任务版本不匹配。");
+        foreach (var (kind, version) in task.CurrentVersions)
+        {
+            var record = await AtomicFile.ReadJsonAsync<StageRecord>(StagePath(projectId, mediaId, kind, version), token);
+            if (record?.Version != version) throw new InvalidDataException("当前步骤记录缺失或版本不匹配。");
+            if (record.State == ProcessingState.Completed)
+                record.ResultUnavailable = !File.Exists(ResolveResult(projectId, mediaId, record.ResultPath));
+            task.SetStage(kind, record);
+        }
         Validate(task);
-        if (task.Id != mediaId) throw new InvalidDataException("媒体目录与 ID 不一致。");
         return task;
     }
+
     public async Task<IReadOnlyList<StageRecord>> VersionsAsync(string projectId, MediaTaskDocument task, TaskStage kind, CancellationToken token = default, bool matchingUpstreamOnly = false)
     {
         var current = task.Stage(kind);
         var versions = new List<StageRecord>();
         if (current.Version.Length > 0) versions.Add(current);
-        var directory = Path.Combine(MediaDirectory(projectId, task.Id), "Results", kind.ToString());
+        var directory = Path.Combine(MediaDirectory(projectId, task.Id), kind.ToString());
         if (Directory.Exists(directory))
             foreach (var version in Directory.EnumerateDirectories(directory))
             {
@@ -84,7 +189,8 @@ public sealed partial class ProjectStore(string root)
                 try
                 {
                     var record = await AtomicFile.ReadJsonAsync<StageRecord>(Path.Combine(version, "stage.json"), token);
-                    if (record is null) continue;
+                    if (record is null || record.Version != Path.GetFileName(version)) continue;
+                Recover(record);
                     _ = ResolveResult(projectId, task.Id, record.ResultPath);
                     versions.Add(record);
                 }
@@ -95,12 +201,8 @@ public sealed partial class ProjectStore(string root)
             var upstreamKind = TaskStagePlan.Upstream(kind);
             var upstreamId = upstreamKind is { } upstream ? task.Stage(upstream).Version : "";
             versions = versions.Where(v => v.UpstreamStage == upstreamKind && v.UpstreamVersionId == upstreamId &&
-                (upstreamKind is null || upstreamId.Length > 0)).ToList();
+                (upstreamKind is null ? task.SourceSha256 is null || v.InputIdentity == task.SourceSha256 : upstreamId.Length > 0)).ToList();
         }
-        foreach (var version in versions)
-            version.Archived = PipelineSettingsMigration.IsJoint(version.Settings) &&
-                (kind == TaskStage.Subtitles || kind == TaskStage.Translation && version.UpstreamStage == TaskStage.Asr);
-        if (matchingUpstreamOnly) versions = versions.Where(v => !v.Archived).ToList();
         return versions.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Version, StringComparer.Ordinal).ToArray();
     }
     public async Task SetCurrentAsync(string projectId, MediaTaskDocument task, TaskStage kind, StageRecord record, CancellationToken token = default)
@@ -118,92 +220,24 @@ public sealed partial class ProjectStore(string root)
         foreach (var kind in steps.Skip(start))
             task.SetStage(kind, (await VersionsAsync(projectId, task, kind, token, matchingUpstreamOnly: true)).FirstOrDefault() ?? new());
     }
-    private static void NormalizeLegacy(StageRecord record, TaskStage kind)
-    {
-        if (record.CreatedAt == default) record.CreatedAt = record.UpdatedAt ?? DateTimeOffset.MinValue;
-        if (record.InputResultPath.Length == 0) return;
-        var parts = record.InputResultPath.Split(['/', '\\']);
-        if (parts.Length >= 4 && Enum.TryParse<TaskStage>(parts[^3], out var upstream) && Guid.TryParseExact(parts[^2], "N", out _))
-        { record.UpstreamStage = upstream; record.UpstreamVersionId = parts[^2]; }
-    }
-    private async Task UpgradeTaskAsync(string projectId, MediaTaskDocument task, CancellationToken token)
-    {
-        var taskPath = Path.Combine(MediaDirectory(projectId, task.Id), "task.json");
-        if (!File.Exists(taskPath + ".schema1.backup")) File.Copy(taskPath, taskPath + ".schema1.backup");
-        var records = new List<(TaskStage Kind, StageRecord Record, string Path)>();
-        foreach (var kind in Enum.GetValues<TaskStage>())
-        {
-            var directory = Path.Combine(MediaDirectory(projectId, task.Id), "Results", kind.ToString());
-            if (!Directory.Exists(directory)) continue;
-            foreach (var path in Directory.EnumerateFiles(directory, "stage.json", SearchOption.AllDirectories))
-            {
-                var record = await AtomicFile.ReadJsonAsync<StageRecord>(path, token);
-                if (record is null) continue;
-                NormalizeLegacy(record, kind); records.Add((kind, record, path));
-            }
-        }
-        foreach (var kind in Enum.GetValues<TaskStage>())
-        {
-            var current = task.Stage(kind);
-            if (current.Version.Length == 0 || records.Any(r => r.Kind == kind && r.Record.Version == current.Version)) continue;
-            NormalizeLegacy(current, kind);
-            records.Add((kind, current, Path.Combine(StageDirectory(projectId, task.Id, kind, current.Version), "stage.json")));
-        }
-        foreach (var item in records.Where(r => r.Kind == TaskStage.Subtitles && PipelineSettingsMigration.IsJoint(r.Record.Settings)).ToArray())
-        {
-            if (records.Any(r => r.Kind == TaskStage.Translation && r.Record.InputResultPath == item.Record.ResultPath)) continue;
-            var stage = System.Text.Json.JsonSerializer.Deserialize<StageRecord>(System.Text.Json.JsonSerializer.Serialize(item.Record))!;
-            var data = stage.ResultPath.Length > 0 ? await ReadResultAsync<SubtitlePipelineResult>(projectId, task.Id, stage.ResultPath, token) : null;
-            var directory = StageDirectory(projectId, task.Id, TaskStage.Translation, stage.Version);
-            stage.ResultPath = Path.GetRelativePath(MediaDirectory(projectId, task.Id), Path.Combine(directory, "result.json"));
-            if (data is not null) await AtomicFile.WriteJsonAsync(Path.Combine(directory, "result.json"),
-                new TranslationResult(data.Cues, [], data.EngineCalls, data.CacheHits) { Ranges = data.Ranges }, token);
-            records.Add((TaskStage.Translation, stage, Path.Combine(directory, "stage.json")));
-        }
-        foreach (var item in records)
-        {
-            var record = item.Record;
-            if (item.Kind == TaskStage.Translation && record.UpstreamStage == TaskStage.Subtitles)
-            {
-                var parent = records.FirstOrDefault(r => r.Kind == TaskStage.Subtitles && r.Record.Version == record.UpstreamVersionId).Record;
-                if (parent is not null)
-                {
-                    if (PipelineSettingsMigration.IsJoint(parent.Settings))
-                    { record.UpstreamStage = TaskStage.Asr; record.UpstreamVersionId = parent.UpstreamVersionId; record.InputResultPath = parent.InputResultPath; record.InputIdentity = parent.InputIdentity; }
-                    if (record.ResultPath.Length > 0 && parent.ResultPath.Length > 0)
-                    {
-                        var result = await ReadResultAsync<TranslationResult>(projectId, task.Id, record.ResultPath, token);
-                        var generated = await ReadResultAsync<SubtitlePipelineResult>(projectId, task.Id, parent.ResultPath, token);
-                        if (result is not null && generated is not null && result.Ranges.Count == 0)
-                        {
-                            var resultPath = ResolveResult(projectId, task.Id, record.ResultPath);
-                            if (!File.Exists(resultPath + ".schema1.backup")) File.Copy(resultPath, resultPath + ".schema1.backup");
-                            await AtomicFile.WriteJsonAsync(resultPath, result with { Ranges = generated.Ranges }, token);
-                        }
-                    }
-                }
-            }
-            if (File.Exists(item.Path) && !File.Exists(item.Path + ".schema1.backup")) File.Copy(item.Path, item.Path + ".schema1.backup");
-            await AtomicFile.WriteJsonAsync(item.Path, record, token);
-        }
-        foreach (var kind in Enum.GetValues<TaskStage>())
-        {
-            var current = task.Stage(kind); NormalizeLegacy(current, kind);
-            var migrated = records.FirstOrDefault(r => r.Kind == kind && r.Record.Version == current.Version).Record;
-            if (migrated is not null) task.SetStage(kind, migrated);
-        }
-        task.SchemaVersion = 2;
-        await SaveTaskAsync(projectId, task, token);
-    }
     public Task SaveWorkspaceAsync(WorkspaceState state, CancellationToken token = default) =>
         AtomicFile.WriteJsonAsync(Path.Combine(Root, "workspace.json"), state, token);
     public Task<WorkspaceState?> LoadWorkspaceAsync(CancellationToken token = default) =>
         AtomicFile.ReadJsonAsync<WorkspaceState>(Path.Combine(Root, "workspace.json"), token);
-    public string ResolveResult(string projectId, string mediaId, string path)
+    public ChunkingResult ResolveChunks(string projectId, ChunkingResult chunks)
     {
-        var directory = MediaDirectory(projectId, mediaId);
+        var root = ProjectDirectory(projectId);
+        return chunks with
+        {
+            Files = chunks.Files.Select(f => f with { Path = ResolveInside(root, f.Path) }).ToArray(),
+            PcmPath = chunks.PcmPath.Length == 0 ? "" : ResolveInside(root, chunks.PcmPath)
+        };
+    }
+    public string ResolveResult(string projectId, string mediaId, string path) => ResolveInside(MediaDirectory(projectId, mediaId), path);
+    private static string ResolveInside(string directory, string path)
+    {
         var full = Path.GetFullPath(Path.Combine(directory, path));
-        if (Path.IsPathRooted(path) || !full.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (Path.IsPathRooted(path) || !full.StartsWith(directory + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             throw new InvalidDataException("任务结果路径超出项目目录。");
         return full;
     }
@@ -212,11 +246,10 @@ public sealed partial class ProjectStore(string root)
     private static void Validate(ProjectDocument project)
     {
         _ = Id(project.Id);
-        if (project.SchemaVersion != 1 || string.IsNullOrWhiteSpace(project.Name) || project.MediaIds is null || project.MediaIds.Distinct().Count() != project.MediaIds.Count)
+        if (project.SchemaVersion != 2) throw new InvalidDataException("项目版本不受支持，已保留原文件。");
+        if (string.IsNullOrWhiteSpace(project.Name) || project.ModelOverrides is null || project.MediaIds is null || project.MediaIds.Distinct().Count() != project.MediaIds.Count)
             throw new InvalidDataException("项目格式或版本无效，请检查项目文件。");
         foreach (var id in project.MediaIds) _ = Id(id);
-        if (project.RemovedMediaIds is null) throw new InvalidDataException("移出记录无效。");
-        foreach (var id in project.RemovedMediaIds) _ = Id(id);
         if (project.Batch is { } batch)
         {
             if (!Enum.IsDefined(batch.State) || batch.Items is null || batch.Items.Select(i => i.MediaId).Distinct().Count() != batch.Items.Count)
@@ -232,12 +265,12 @@ public sealed partial class ProjectStore(string root)
     private static void Validate(MediaTaskDocument task)
     {
         _ = Id(task.Id);
-        if (task.SchemaVersion is not (1 or 2 or 3) || string.IsNullOrWhiteSpace(task.InputPath) || task.Chunking is null || task.Asr is null || task.Subtitles is null || task.Translation is null || task.ModelOverrides is null)
+        if (task.SchemaVersion != 4 || string.IsNullOrWhiteSpace(task.InputPath) || task.Chunking is null || task.Asr is null || task.Subtitles is null || task.Translation is null)
             throw new InvalidDataException("媒体任务格式或版本无效。");
         foreach (var stage in task.Stages)
         {
             if (stage.Version is null || stage.InputIdentity is null || stage.InputResultPath is null || stage.OutputIdentity is null ||
-                stage.ResultPath is null || stage.PreviousResultPath is null || stage.Error is null)
+                stage.ResultPath is null || stage.PreviousVersionId is null || stage.Error is null)
                 throw new InvalidDataException("阶段记录字段无效。");
             if (stage.Version.Length > 0) _ = Id(stage.Version);
             if (stage.UpstreamVersionId.Length > 0) _ = Id(stage.UpstreamVersionId);

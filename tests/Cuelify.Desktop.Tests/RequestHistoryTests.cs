@@ -36,7 +36,7 @@ public sealed class RequestHistoryTests
     }
 
     [Fact]
-    public async Task SchemaFiveUpgradePreservesIndependentDefaultsAndLegacySnapshotRetry()
+    public async Task SavingPreservesIndependentDefaultsAndStepRetry()
     {
         using var fixture = new Fixture(); var settings = fixture.Store.CreateDefaults();
         var pipeline = SubtitlePipelinePresets.TwoStage with { Id = "saved-pipeline", Name = "保存的管线" };
@@ -44,14 +44,11 @@ public sealed class RequestHistoryTests
         var qwen = "local:" + EmbeddedModelCatalog.Presets[^1].Id;
         var cloud = settings.ModelKey();
         settings.PipelineModelDefaults[pipeline.Id] = new() { [TaskStage.Subtitles] = qwen, [TaskStage.Translation] = cloud };
-        var node = JsonSerializer.SerializeToNode(settings)!.AsObject(); node["SchemaVersion"] = 5; node.Remove("OptimizeRetryRequests");
-        await File.WriteAllTextAsync(Path.Combine(fixture.Root, "settings.json"), node.ToJsonString());
+        await fixture.Store.SaveAsync(settings, []);
         var loaded = (await fixture.Store.LoadAsync())!;
         Assert.True(loaded.OptimizeRetryRequests); Assert.Equal(AppSettings.CurrentSchemaVersion, loaded.SchemaVersion);
         Assert.Equal(qwen, loaded.ForStep(TaskStage.Subtitles).ModelKey()); Assert.Equal(cloud, loaded.ForStep(TaskStage.Translation).ModelKey());
         Assert.Equal(pipeline.Segmentation, loaded.GetPipeline().Segmentation);
-        Assert.Single(Directory.GetFiles(fixture.Root, "settings.schema5-*.backup"));
-        Assert.False(ConfigurationStore.ReadSnapshot(JsonSerializer.SerializeToElement(node))!.OptimizeRetryRequests);
         Assert.True(ConfigurationStore.ReadSnapshot(StageSettingsSnapshot.Capture(TaskStage.Subtitles, loaded.ForStep(TaskStage.Subtitles)))!.OptimizeRetryRequests);
         Assert.DoesNotContain("OptimizeRetryRequests", StageSettingsSnapshot.Capture(TaskStage.Translation, loaded.ForStep(TaskStage.Translation)).GetRawText());
         var subtitles = ProjectTaskService.ConfigurationIdentity(TaskStage.Subtitles, loaded);
@@ -76,14 +73,14 @@ public sealed class RequestHistoryTests
         foreach (var stage in new[] { TaskStage.Chunking, TaskStage.Asr, TaskStage.Subtitles })
             await WorkspaceTestActions.ExecuteAsync(model, $"{stage}:Complete");
         var historical = model.SelectedMedia!.Document.Subtitles.Settings!.Value.GetRawText();
-        model.Workspace.StepModel = model.Workspace.Models.First(choice => choice.Settings.Provider == TranslationProvider.DeepSeek);
-        await model.Workspace.SaveStepModelCommand.ExecuteAsync(null);
-        Assert.Contains("此媒体指定", model.Workspace.StepModelSource);
-        Assert.True(model.Workspace.UsePipelineDefaultCommand.CanExecute(null));
-        await model.Workspace.UsePipelineDefaultCommand.ExecuteAsync(null);
-        Assert.DoesNotContain(TaskStage.Subtitles, model.SelectedMedia.Document.ModelOverrides.Keys);
-        Assert.Contains("使用管线默认", model.Workspace.StepModelSource);
-        Assert.Equal(saved.StepModelId(TaskStage.Subtitles), model.Workspace.StepModel!.Settings.ModelKey());
+        var versionModel = model.Workspace.StepModelText;
+        var id = model.PipelineModels.First(choice => choice.Settings.Provider == TranslationProvider.DeepSeek).Settings.ModelKey();
+        await WorkspaceTestActions.SetProjectModelAsync(model, TaskStage.Subtitles, id);
+        Assert.Equal(id, model.SelectedProject!.ModelOverrides[TaskStage.Subtitles]);
+        Assert.Equal(versionModel, model.Workspace.StepModelText);
+        await WorkspaceTestActions.SetProjectModelAsync(model, TaskStage.Subtitles, null);
+        Assert.DoesNotContain(TaskStage.Subtitles, model.SelectedProject.ModelOverrides.Keys);
+        Assert.Equal(versionModel, model.Workspace.StepModelText);
         Assert.Equal(historical, model.SelectedMedia.Document.Subtitles.Settings!.Value.GetRawText());
     }
 

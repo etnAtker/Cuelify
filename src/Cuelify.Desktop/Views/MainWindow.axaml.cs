@@ -50,7 +50,8 @@ public partial class MainWindow : Window
         if (_closeRequested) return;
         _closeRequested = true;
         IsEnabled = false;
-        await model.DisposeAsync();
+        try { await model.DisposeAsync(); }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError($"关闭应用时出现错误，类型为 {error.GetType().Name}"); }
         if (_themeSettings is not null) _themeSettings.PropertyChanged -= OnSettingsChanged;
         _closing = true;
         // Closing 回调先结束，再关闭；资源同步释放时不能重入当前关闭事件。

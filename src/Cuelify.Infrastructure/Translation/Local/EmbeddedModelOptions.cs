@@ -3,9 +3,9 @@ namespace Cuelify.Infrastructure.Translation.Local;
 public sealed record EmbeddedModelOptions
 {
     public string ModelId { get; init; } = EmbeddedModelCatalog.Default.Id;
-    public string ModelPath { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify", EmbeddedModelCatalog.Default.DefaultFileName);
+    public string ModelPath { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify", "Models", EmbeddedModelCatalog.Default.DefaultFileName);
     public ModelFileVersion? FileVersion { get; init; }
-    public string ServerPath { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify", "llama.cpp", "llama-server.exe");
+    public string ServerPath { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cuelify", "Runtimes", "llama.cpp", "llama-server.exe");
     public int Concurrency { get; init; } = 2;
     public EmbeddedModel Model => EmbeddedModelCatalog.Get(ModelId);
     public int GpuLayers { get; init; } = 99;

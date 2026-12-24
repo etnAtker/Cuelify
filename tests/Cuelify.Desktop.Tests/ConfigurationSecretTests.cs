@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cuelify.Core.Projects;
 using Cuelify.Core.Translation;
 using Cuelify.Desktop.Services;
@@ -53,9 +54,9 @@ public sealed class ConfigurationSecretTests
     public void AdvancedJsonComparesDecodedValuesAndNotPropertyNamesOrNumbers()
     {
         const string key = "quoted-\"secret-\\-123456789";
-        var settings = new AppSettings { AdvancedJson = JsonSerializer.Serialize(new { Provider = 99 }) };
+        var settings = new AppSettings { AdvancedJson = """{"Provider":99}""" };
         ConfigurationStore.ValidateSecrets(settings, [key, "99", "Provider"]);
-        settings.AdvancedJson = JsonSerializer.Serialize(new { extra = new[] { key } });
+        settings.AdvancedJson = new JsonObject { ["extra"] = new JsonArray(key) }.ToJsonString();
         var error = Assert.Throws<ArgumentException>(() => ConfigurationStore.ValidateSecrets(settings, [key]));
         Assert.Contains("自定义请求参数", error.Message); Assert.DoesNotContain(key, error.Message);
     }
@@ -64,7 +65,7 @@ public sealed class ConfigurationSecretTests
     public void LongKeyUsedAsCustomParameterNameIsStillRejected()
     {
         const string key = "session-secret-123456789";
-        var settings = new AppSettings { AdvancedJson = JsonSerializer.Serialize(new Dictionary<string, object> { [key] = true }) };
+        var settings = new AppSettings { AdvancedJson = new JsonObject { [key] = true }.ToJsonString() };
         var error = Assert.Throws<ArgumentException>(() => ConfigurationStore.ValidateSecrets(settings, [key]));
         Assert.Contains("自定义请求参数 / 字段名", error.Message); Assert.DoesNotContain(key, error.Message);
     }
@@ -83,7 +84,7 @@ public sealed class ConfigurationSecretTests
         const string key = "other-provider-secret-123456789";
         var settings = new AppSettings();
         var profile = ModelProfile.Capture(settings);
-        profile.Parameters[nameof(AppSettings.AdvancedJson)] = JsonSerializer.SerializeToElement(JsonSerializer.Serialize(new { extra = key }));
+        profile.Parameters[nameof(AppSettings.AdvancedJson)] = JsonElement.Parse(JsonValue.Create(new JsonObject { ["extra"] = key }.ToJsonString())!.ToJsonString());
         settings.Models[profile.Id] = profile;
         var error = Assert.Throws<ArgumentException>(() => ConfigurationStore.ValidateSecrets(settings, [key]));
         Assert.Contains("模型配置 1 / 自定义请求参数", error.Message); Assert.DoesNotContain(key, error.Message);

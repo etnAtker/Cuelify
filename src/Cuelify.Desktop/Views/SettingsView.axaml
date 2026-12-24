@@ -1,26 +1,29 @@
 <UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:Cuelify.Desktop.ViewModels" xmlns:views="using:Cuelify.Desktop.Views" xmlns:translation="using:Cuelify.Core.Translation" x:Class="Cuelify.Desktop.Views.SettingsView" x:DataType="vm:MainWindowViewModel">
-  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="32,24">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="24,16">
     <Grid ColumnDefinitions="*,Auto">
-      <StackPanel Spacing="6">
+      <StackPanel Spacing="4">
         <TextBlock Classes="title" Text="设置" />
         <TextBlock Classes="muted" Text="{Binding SettingsHint}" />
       </StackPanel>
       <Button Grid.Column="1" Content="返回工作台" Command="{Binding ShowWorkspaceCommand}" VerticalAlignment="Center" />
     </Grid>
-    <TextBlock Grid.Row="1" Classes="error" Text="{Binding SettingsError}" Margin="0,12,0,0" TextWrapping="Wrap" />
-    <TabControl Grid.Row="2" SelectedIndex="{Binding SettingsSectionIndex}" Margin="0,20,0,20">
+    <Border Grid.Row="1" Classes="panel" Margin="0,12" Padding="8,0,8,8">
+      <TabControl SelectedIndex="{Binding SettingsSectionIndex}" AutomationProperties.Name="设置分类">
       <TabItem Header="语音识别">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Classes="settings-form" Spacing="10" IsEnabled="{Binding CanConfigure}">
-            <TextBlock Text="识别引擎" />
-            <ComboBox ItemsSource="{Binding SpeechProviderNames}" SelectedIndex="{Binding SpeechProviderIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="识别引擎" />
+          <StackPanel Classes="settings-form" Spacing="8" IsEnabled="{Binding CanConfigure}">
+            <Grid ColumnDefinitions="140,*" Margin="0,4,0,4">
+              <TextBlock Classes="section" Margin="0" VerticalAlignment="Center" Text="识别引擎" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding SpeechProviderNames}" SelectedIndex="{Binding SpeechProviderIndex}" HorizontalAlignment="Stretch" AutomationProperties.Name="识别引擎" />
+            </Grid>
+
             <StackPanel IsVisible="{Binding !IsCrispAsr}" Spacing="8">
-            <views:CredentialStatusView />
+              <views:CredentialStatusView />
             <TextBlock Text="ElevenLabs API 密钥" />
             <TextBox AutomationProperties.Name="ElevenLabs API 密钥" Text="{Binding ElevenLabsKey}" LostFocus="OnCredentialLostFocus" PasswordChar="●" IsEnabled="{Binding CanEditCredentials}" MaxLength="4096" />
             <TextBlock Classes="muted" Text="音频将上传至 ElevenLabs 识别，可能产生费用。密钥通过主密码加密保存。" />
             <TextBlock Text="ElevenLabs 模型" />
-            <TextBox Text="{Binding Settings.AsrModel}" AutomationProperties.Name="ElevenLabs 模型" />
+            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Settings.ScribeModels}" SelectedItem="{Binding Settings.AsrModel}" AutomationProperties.Name="ElevenLabs 模型" />
             </StackPanel>
             <StackPanel IsVisible="{Binding IsCrispAsr}" Spacing="8">
               <TextBlock Text="CrispASR 运行程序" />
@@ -43,15 +46,17 @@
               <TextBlock Classes="muted" Text="{Binding CrispStatus}" TextWrapping="Wrap" />
               <TextBlock Text="识别超时 / 秒" /><NumericUpDown Value="{Binding Settings.CrispTimeoutSeconds}" Minimum="1" Maximum="3600" AutomationProperties.Name="CrispASR 识别超时" />
             </StackPanel>
-            <Expander Header="识别与音频高级参数">
+            <Expander Header="识别与音频高级参数" Margin="0,8,0,0">
               <StackPanel Spacing="8">
                 <TextBlock IsVisible="{Binding IsCrispAsr}" Classes="muted" Text="{Binding CrispChunkHint}" />
+                <TextBlock Classes="section" Text="工具与模型" />
                 <TextBlock Text="FFmpeg 路径" />
                 <TextBox Text="{Binding Settings.FfmpegPath}" AutomationProperties.Name="FFmpeg 路径" />
                 <TextBlock Text="ffprobe 路径" />
                 <TextBox Text="{Binding Settings.FfprobePath}" AutomationProperties.Name="ffprobe 路径" />
                 <TextBlock Text="Silero ONNX 路径" />
                 <TextBox Text="{Binding Settings.VadPath}" AutomationProperties.Name="Silero ONNX 路径" />
+                <TextBlock Classes="section" Text="音频分片" />
                 <TextBlock Text="目标分片时长 / 秒" />
                 <NumericUpDown Value="{Binding Settings.ChunkTargetSeconds}" Minimum="1" Maximum="{Binding SpeechChunkLimitSeconds}" AutomationProperties.Name="目标分片时长 / 秒" />
                 <TextBlock Text="最大分片时长 / 秒" />
@@ -62,12 +67,14 @@
                 <NumericUpDown Value="{Binding Settings.OverlapMs}" Minimum="0" Maximum="1000" AutomationProperties.Name="音频片段重叠时长 / 毫秒" />
                 <TextBlock Text="零时长字幕显示时长 / 毫秒" />
                 <NumericUpDown Value="{Binding Settings.ZeroDurationToleranceMs}" Minimum="1" Maximum="7000" Increment="100" AutomationProperties.Name="零时长字幕显示时长 / 毫秒" />
+                <TextBlock Classes="section" Text="语音检测" />
                 <TextBlock Text="语音检测阈值" />
                 <NumericUpDown Value="{Binding Settings.VadThreshold}" Minimum="0.01" Maximum="1" Increment="0.05" AutomationProperties.Name="语音检测阈值" />
                 <TextBlock Text="最短语音 / 毫秒" />
                 <NumericUpDown Value="{Binding Settings.MinimumSpeechMs}" Minimum="1" Maximum="3000" AutomationProperties.Name="最短语音 / 毫秒" />
                 <TextBlock Text="最短静音 / 毫秒" />
                 <NumericUpDown Value="{Binding Settings.MinimumSilenceMs}" Minimum="0" Maximum="3000" AutomationProperties.Name="最短静音 / 毫秒" />
+                <TextBlock Classes="section" Text="识别请求" />
                 <TextBlock Text="同时识别的片段数" />
                 <NumericUpDown Value="{Binding Settings.AsrConcurrency}" Minimum="1" Maximum="8" AutomationProperties.Name="同时识别的片段数" />
                 <TextBlock Text="单个音频上传上限 / 字节" />
@@ -81,14 +88,17 @@
       </TabItem>
       <TabItem Header="翻译服务">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Classes="settings-form" Spacing="10" IsEnabled="{Binding CanConfigure}">
-            <TextBlock Text="翻译引擎" />
-            <ComboBox AutomationProperties.Name="翻译引擎" ItemsSource="{Binding ProviderNames}" SelectedIndex="{Binding ProviderIndex}" HorizontalAlignment="Stretch" />
+          <StackPanel Classes="settings-form" Spacing="8" IsEnabled="{Binding CanConfigure}">
+            <Grid ColumnDefinitions="140,*" Margin="0,4,0,4">
+              <TextBlock Classes="section" Margin="0" VerticalAlignment="Center" Text="翻译引擎" />
+              <ComboBox Grid.Column="1" AutomationProperties.Name="翻译引擎" ItemsSource="{Binding ProviderNames}" SelectedIndex="{Binding ProviderIndex}" HorizontalAlignment="Stretch" />
+            </Grid>
+
             <StackPanel Spacing="8" IsVisible="{Binding IsCloud}">
               <views:CredentialStatusView />
               <TextBlock Text="翻译服务 API 密钥" />
             <TextBox Text="{Binding TranslationKey}" LostFocus="OnCredentialLostFocus" PasswordChar="●" IsEnabled="{Binding CanEditCredentials}" MaxLength="4096" AutomationProperties.Name="翻译服务 API 密钥" />
-              <TextBlock Classes="muted" Text="密钥通过主密码加密保存。" />
+              <TextBlock Classes="muted" Text="密钥通过主密码加密保存。云端翻译会发送字幕和上下文，可能产生费用。" />
               <TextBlock Text="服务地址（Base URL）" />
               <TextBox Text="{Binding Settings.BaseUrl}" AutomationProperties.Name="服务地址（Base URL）" />
               <StackPanel Spacing="8" IsVisible="{Binding NeedsAddressConfirmation}">
@@ -97,12 +107,12 @@
               </StackPanel>
               <TextBlock Text="模型名称" />
               <TextBox Text="{Binding Settings.CloudModel}" AutomationProperties.Name="模型名称" />
-              <StackPanel IsVisible="{Binding IsDeepSeek}" Spacing="8">
+              <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" IsVisible="{Binding IsDeepSeek}">
                 <CheckBox Content="启用思考模式" IsChecked="{Binding Settings.ThinkingEnabled}" />
-                <TextBlock Text="思考强度" />
-                <ComboBox ItemsSource="{Binding EffortNames}" SelectedIndex="{Binding ThinkingEffortIndex}" IsEnabled="{Binding Settings.ThinkingEnabled}" AutomationProperties.Name="思考强度" />
-                <TextBlock Classes="muted" Text="思考模式下，部分生成参数不可用。" />
-              </StackPanel>
+                <TextBlock Grid.Column="2" Text="思考强度" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <ComboBox Grid.Column="3" ItemsSource="{Binding EffortNames}" SelectedIndex="{Binding ThinkingEffortIndex}" IsEnabled="{Binding Settings.ThinkingEnabled}" AutomationProperties.Name="思考强度" />
+                <TextBlock Grid.Row="1" Grid.ColumnSpan="4" IsVisible="{Binding Settings.ThinkingEnabled}" Classes="muted" Text="思考模式下，部分生成参数不可用。" />
+              </Grid>
             </StackPanel>
             <StackPanel Spacing="8" IsVisible="{Binding IsLocal}">
               <TextBlock Text="llama.cpp 运行程序" />
@@ -120,24 +130,26 @@
               <TextBlock Classes="muted" Text="需要支持 Vulkan 的显卡。模型越大，所需显存和下载空间通常越多。" />
               <Button x:Name="DownloadModelButton" Content="下载模型" Command="{Binding DownloadModelCommand}" />
               <Button Content="选择模型文件…" Command="{Binding ChooseModelCommand}" />
-              <TextBlock Classes="muted" Text="下载的模型存放在配置文件所在文件夹，可取消并继续下载。" />
+              <TextBlock Classes="muted" Text="模型保存在配置目录的 Models 文件夹，运行包保存在 Runtimes 文件夹。下载可取消和续传。" />
               <TextBlock Classes="muted" Text="{Binding ModelFileStatus}" />
               <StackPanel IsVisible="{Binding IsModelDownloading}"><views:ProgressStatusView x:Name="ModelDownloadProgress" DataContext="{Binding Activity}" /></StackPanel>
               <TextBlock Classes="muted" Text="{Binding ModelDownloadStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
               <TextBlock Text="模型文件路径" />
               <TextBox Text="{Binding Settings.ModelPath}" AutomationProperties.Name="模型文件路径" />
             </StackPanel>
-            <TextBlock Classes="section" Text="推理参数" Margin="0,8,0,0" />
-            <TextBlock Text="并发请求数" />
-            <NumericUpDown x:Name="InferenceConcurrency" Value="{Binding InferenceConcurrency}" Minimum="1" Maximum="8" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="并发请求数" AutomationProperties.HelpText="{Binding ConcurrencyHint}" />
-            <TextBlock Classes="muted" Text="{Binding ConcurrencyHint}" TextWrapping="Wrap" />
-            <TextBlock Text="单次请求超时（秒）" />
-            <NumericUpDown Value="{Binding Settings.TimeoutSeconds}" Minimum="1" Maximum="600" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="单次请求超时（秒）" AutomationProperties.HelpText="{Binding TimeoutHint}" />
-            <TextBlock Classes="muted" Text="{Binding TimeoutHint}" TextWrapping="Wrap" />
-            <TextBlock Text="最大输出长度（token）" />
-            <NumericUpDown x:Name="LocalOutputTokens" IsVisible="{Binding IsLocal}" Value="{Binding Settings.LocalMaximumTokens}" Minimum="1" Maximum="2147483647" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="最大输出长度（token）" AutomationProperties.HelpText="{Binding OutputTokensHint}" />
-            <NumericUpDown x:Name="CloudOutputTokens" IsVisible="{Binding IsCloud}" Value="{Binding CloudOutputTokens}" Minimum="1" Maximum="2147483647" FormatString="0" ParsingNumberStyle="Integer" Watermark="使用服务默认值" AutomationProperties.Name="最大输出长度（token）" AutomationProperties.HelpText="{Binding OutputTokensHint}" />
-            <TextBlock Classes="muted" Text="{Binding OutputTokensHint}" TextWrapping="Wrap" />
+            <TextBlock Classes="section" Text="推理参数" />
+            <Grid ColumnDefinitions="*,16,*,16,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+              <TextBlock Text="并发请求数" />
+              <NumericUpDown Grid.Row="1" Grid.Column="0" x:Name="InferenceConcurrency" Value="{Binding InferenceConcurrency}" Minimum="1" Maximum="8" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="并发请求数" AutomationProperties.HelpText="{Binding ConcurrencyHint}" />
+              <TextBlock Grid.Row="2" Grid.Column="0" Classes="muted" Text="{Binding ConcurrencyHint}" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="0" Grid.Column="2" Text="单次请求超时（秒）" />
+              <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding Settings.TimeoutSeconds}" Minimum="1" Maximum="600" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="单次请求超时（秒）" AutomationProperties.HelpText="{Binding TimeoutHint}" />
+              <TextBlock Grid.Row="2" Grid.Column="2" Classes="muted" Text="{Binding TimeoutHint}" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="0" Grid.Column="4" Text="最大输出长度（token）" />
+              <NumericUpDown Grid.Row="1" Grid.Column="4" x:Name="LocalOutputTokens" IsVisible="{Binding IsLocal}" Value="{Binding Settings.LocalMaximumTokens}" Minimum="1" Maximum="2147483647" FormatString="0" ParsingNumberStyle="Integer" AutomationProperties.Name="最大输出长度（token）" AutomationProperties.HelpText="{Binding OutputTokensHint}" />
+              <NumericUpDown Grid.Row="1" Grid.Column="4" x:Name="CloudOutputTokens" IsVisible="{Binding IsCloud}" Value="{Binding CloudOutputTokens}" Minimum="1" Maximum="2147483647" FormatString="0" ParsingNumberStyle="Integer" Watermark="使用服务默认值" AutomationProperties.Name="最大输出长度（token）" AutomationProperties.HelpText="{Binding OutputTokensHint}" />
+              <TextBlock Grid.Row="2" Grid.Column="4" Classes="muted" Text="{Binding OutputTokensHint}" TextWrapping="Wrap" />
+            </Grid>
             <TextBlock Classes="muted" Text="{Binding EngineCredentialHint}" TextWrapping="Wrap" />
             <Button Content="{Binding TestEngineButtonText}" Command="{Binding TestEngineCommand}" />
             <TextBlock Classes="muted" Text="{Binding EngineStatus}" />
@@ -182,11 +194,11 @@
         </ScrollViewer>
       </TabItem>
       <TabItem Header="字幕管线">
-        <Grid ColumnDefinitions="200,*" IsEnabled="{Binding CanConfigure}">
+        <Grid ColumnDefinitions="208,*" Margin="8,8,8,0" IsEnabled="{Binding CanConfigure}">
           <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,0,16,0">
             <TextBox x:Name="PromptSearchBox" Text="{Binding PromptSearch}" Watermark="搜索管线" AutomationProperties.Name="搜索字幕管线" />
             <ComboBox Grid.Row="1" ItemsSource="{Binding PromptFilterNames}" SelectedIndex="{Binding PromptFilterIndex}" Margin="0,8" HorizontalAlignment="Stretch" AutomationProperties.Name="管线分类" />
-            <Button Grid.Row="2" Content="新建管线" Command="{Binding NewPromptCommand}" Margin="0,0,0,8" />
+            <Button Grid.Row="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="新建管线" Command="{Binding NewPromptCommand}" Margin="0,0,0,8" />
             <ListBox x:Name="PipelineLibraryList" Grid.Row="3" ItemsSource="{Binding VisiblePipelineItems}" SelectedItem="{Binding VisibleSelectedPipeline}" SelectionChanged="OnPromptSelectionChanged" AutomationProperties.Name="字幕管线列表">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="translation:SubtitlePipelineProfile">
@@ -196,9 +208,9 @@
             </ListBox>
           </Grid>
           <Grid Grid.Column="1" RowDefinitions="Auto,*">
-            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
               <StackPanel Spacing="4" VerticalAlignment="Center" Margin="0,0,12,0">
-                <TextBlock Classes="section" Text="{Binding ProfileName}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="heading" ToolTip.Tip="{Binding ProfileName}" Text="{Binding ProfileName}" TextTrimming="CharacterEllipsis" />
                 <TextBlock Classes="muted" Text="{Binding PromptKind}" TextWrapping="Wrap" />
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
@@ -216,7 +228,7 @@
               <TabItem Header="步骤提示词">
                 <Grid RowDefinitions="Auto,*">
                   <StackPanel Spacing="8" Margin="0,0,0,8">
-                    <TextBlock Classes="section" Text="{Binding PipelineSteps}" />
+                    <TextBlock Classes="caption" Text="{Binding PipelineSteps}" />
                     <ComboBox ItemsSource="{Binding PipelineStageNames}" SelectedIndex="{Binding PipelineEditingStage}" IsVisible="{Binding HasSegmentationStage}" HorizontalAlignment="Stretch" AutomationProperties.Name="编辑管线步骤" />
                   </StackPanel>
                   <ScrollViewer Grid.Row="1" IsVisible="{Binding IsEditingSegmentation}" HorizontalScrollBarVisibility="Disabled">
@@ -275,8 +287,8 @@
               </TabItem>
               <TabItem Header="管线设置">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                  <StackPanel Spacing="10">
-                    <TextBlock Text="新媒体默认管线" /><ComboBox ItemsSource="{Binding PipelineItems}" SelectedItem="{Binding DefaultPipeline}" HorizontalAlignment="Stretch" AutomationProperties.Name="新媒体默认管线" />
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="新项目默认管线" /><ComboBox ItemsSource="{Binding PipelineItems}" SelectedItem="{Binding DefaultPipeline}" HorizontalAlignment="Stretch" AutomationProperties.Name="新项目默认管线" />
                     <TextBlock Text="默认分句模型" IsVisible="{Binding PipelineSegmentationNeedsModel}" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultSegmentationModel}" IsVisible="{Binding PipelineSegmentationNeedsModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认分句模型" />
                     <TextBlock Text="默认翻译模型" /><ComboBox ItemsSource="{Binding PipelineModels}" SelectedItem="{Binding DefaultTranslationModel}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认翻译模型" />
                     <TextBlock Classes="muted" Text="分别用于此管线的分句和翻译；媒体步骤可以单独指定模型。内置管线也可以保存默认模型。" TextWrapping="Wrap" />
@@ -350,12 +362,12 @@
       </TabItem>
       <TabItem Header="常规">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Classes="settings-form" Spacing="10" IsEnabled="{Binding CanConfigure}">
+          <StackPanel Classes="settings-form" Spacing="8" IsEnabled="{Binding CanConfigure}">
             <TextBlock Classes="section" Text="主密码与密钥" />
             <views:CredentialStatusView />
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Content="更换主密码" Command="{Binding ChangeMasterPasswordCommand}" />
-              <Button Content="重置凭证" Command="{Binding ResetCredentialsCommand}" />
+              <Button Classes="danger" Content="重置凭证" Command="{Binding ResetCredentialsCommand}" />
             </StackPanel>
             <TextBlock Classes="section" Text="外观" />
             <TextBlock Text="主题" />
@@ -372,15 +384,20 @@
             <ComboBox SelectedItem="{Binding DefaultSourceLanguage}" ItemsSource="{Binding SourceLanguageNames}" HorizontalAlignment="Stretch" AutomationProperties.Name="默认源语言" />
             <TextBlock Text="目标语言" />
             <TextBox Text="{Binding Settings.TargetLanguage}" AutomationProperties.Name="默认目标语言" />
-            <TextBlock Classes="muted" Text="新媒体使用这些语言，也可在媒体处理设置中调整。分句和翻译的默认模型分别在字幕管线页配置。" TextWrapping="Wrap" />
+            <TextBlock Classes="muted" Text="新项目使用这些语言，可在项目设置中调整。分句和翻译的默认模型分别在字幕管线页配置。" TextWrapping="Wrap" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>
-    </TabControl>
-    <StackPanel Grid.Row="3">
+      </TabControl>
+    </Border>
+    <StackPanel Grid.Row="2">
       <views:PreparationStatusView x:Name="SettingsPreparation" />
       <Grid ColumnDefinitions="*,Auto,Auto">
-        <TextBlock Classes="muted" Text="{Binding SettingsFooterStatus}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+          <TextBlock Classes="error" Text="{Binding SettingsError}" AutomationProperties.LiveSetting="Polite"
+                     IsVisible="{Binding SettingsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <TextBlock Classes="muted" Text="{Binding SettingsFooterStatus}" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
         <Button x:Name="SettingsSaveButton" Grid.Column="2" Content="保存设置" Command="{Binding SaveSettingsCommand}" Classes="accent" />
       </Grid>
     </StackPanel>

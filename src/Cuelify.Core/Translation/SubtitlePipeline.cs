@@ -33,7 +33,6 @@ public sealed record SubtitlePipelineProfile(string Name, SegmentationMethod Met
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public string Description { get; init; } = "";
-    public Dictionary<Cuelify.Core.Projects.TaskStage, string> DefaultModels { get; init; } = [];
     public PipelineStage Segmentation { get; init; } = new("", "请按完整语义选择字幕边界，合并犹豫和未完碎片，保留独立回应。");
     public PromptProfile Translation { get; init; } = PromptPresets.BatchSubtitles;
     public InferenceParameters TranslationParameters { get; init; } = new();

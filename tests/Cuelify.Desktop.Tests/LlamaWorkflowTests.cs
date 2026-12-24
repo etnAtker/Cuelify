@@ -19,7 +19,8 @@ public sealed class LlamaWorkflowTests
         using var fixture = new Fixture();
         var settings = fixture.Store.CreateDefaults();
         Assert.Equal(4, settings.TranslationConcurrency); Assert.Equal(2, settings.LocalConcurrency);
-        Assert.Equal(fixture.Store.DefaultLlamaServerPath, settings.LlamaServerPath);
+        Assert.Equal(Path.Combine(fixture.Root, "Runtimes", "llama.cpp", "llama-server.exe"), settings.LlamaServerPath);
+        Assert.Equal(Path.Combine(fixture.Root, "Runtimes", "CrispASR", "crispasr.exe"), settings.CrispProgramPath);
         settings.Provider = TranslationProvider.Local;
         Assert.Equal(12, settings.TranslationSettings().BatchSize); Assert.Equal(2, settings.TranslationSettings().Concurrency);
         settings.TranslationConcurrency = 1;
@@ -51,6 +52,7 @@ public sealed class LlamaWorkflowTests
         model.Settings.Provider = TranslationProvider.Local;
         var snapshot = ConfigurationStore.Snapshot(model.Settings);
         await model.DownloadLlamaCommand.ExecuteAsync(null);
+        Assert.Equal(Path.Combine(fixture.Root, "Runtimes", "llama.cpp", "test-version", "llama-server.exe"), packages.InstalledPath);
         Assert.Equal(packages.InstalledPath, model.Settings.LlamaServerPath);
         Assert.Equal("test-version", model.Settings.LlamaServerVersion); Assert.True(model.HasUnsavedSettings);
         Assert.Equal(fixture.Store.DefaultLlamaServerPath, snapshot.LlamaServerPath);

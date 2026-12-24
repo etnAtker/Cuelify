@@ -32,26 +32,26 @@ public sealed class SubtitlePipelineCloudTests
             TaskPipelineId = SubtitlePipelinePresets.TwoStage.Id, SourceLanguage = "日语", TargetLanguage = "中文", TranslationConcurrency = 1 };
         var source = new TranscriptionResult("existing-asr", words.Max(w => w.End) + TimeSpan.FromSeconds(1), [], words, new CueBuilder().Build(words), 0, 1, "");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var progress = new Progress<TranslationProgress>(); var watch = Stopwatch.StartNew();
         using var http = new HttpClient();
         var engine = new RecordingEngine(new DeepSeekOfficialProvider(http, () => key, settings.CloudOptions(), settings.ThinkingOptions()), root);
         var generated = await new SubtitlePipelineOrchestrator(engine, Path.Combine(root, "Pipelines")).GenerateAsync(words,
             source.Duration, settings.GetPipeline(), settings.TranslationSettings(), progress, timeout.Token);
         Assert.Equal(string.Concat(words.Select(w => w.Text)), string.Concat(generated.Cues.Select(c => c.SourceText)));
-        var translated = await jobs.TranslateAsync(generated.Cues, settings, key, null, progress, timeout.Token);
+        var translated = await jobs.TranslateStageAsync(generated.Cues, settings, key, Path.Combine(root, "Translations"), true, null, progress, timeout.Token);
         Assert.True(translated.IsComplete, System.Text.Json.JsonSerializer.Serialize(translated.FailureReasons));
         var elapsed = watch.Elapsed.TotalSeconds;
         await AtomicFile.WriteTextAsync(Path.Combine(root, "translated.srt"), SrtSerializer.SerializeTranslated(translated.Cues), true, timeout.Token);
-        var resumed = await jobs.GenerateCuesAsync(source, settings, key, progress, timeout.Token);
+        var resumed = await jobs.GenerateStageAsync(source, settings, key, Path.Combine(root, "Pipelines"), true, null, progress, timeout.Token);
         Assert.Equal(0, resumed.EngineCalls); Assert.True(resumed.CacheHits > 0);
-        var retry = await jobs.TranslateAsync(translated.Cues, settings, key, new HashSet<string> { translated.Cues[0].Id }, progress, timeout.Token);
+        var retry = await jobs.TranslateStageAsync(translated.Cues, settings, key, Path.Combine(root, "Translations"), true, new HashSet<string> { translated.Cues[0].Id }, progress, timeout.Token);
         Assert.True(retry.IsComplete); Assert.Equal(translated.Cues.Skip(1), retry.Cues.Skip(1));
         Assert.Equal(translated.Cues[0].Start, retry.Cues[0].Start); Assert.Equal(translated.Cues[0].End, retry.Cues[0].End);
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new { Provider = "DeepSeek", Model = settings.CloudModel,
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), System.Text.Json.JsonSerializer.SerializeToElement(new { Provider = "DeepSeek", Model = settings.CloudModel,
             WordCount = words.Length, CueCount = translated.Cues.Count, generated.EngineCalls, TranslationCalls = translated.EngineCalls,
             ResumeRequests = resumed.EngineCalls, ResumedCacheHits = resumed.CacheHits, RetryCalls = retry.EngineCalls,
-            Seconds = elapsed, SourceCoverageExact = true, FrozenTimes = true }, timeout.Token);
+            Seconds = elapsed, SourceCoverageExact = true, FrozenTimes = true }), timeout.Token);
     }
     private sealed class RecordingEngine(ITranslationEngine inner, string root) : ITranslationEngine
     {
@@ -61,7 +61,7 @@ public sealed class SubtitlePipelineCloudTests
         {
             var response = await inner.TranslateAsync(request, cancellationToken);
             await AtomicFile.WriteJsonAsync(Path.Combine(root, $"stage-response-{Interlocked.Increment(ref _sequence)}.json"),
-                new { request, response }, cancellationToken);
+                System.Text.Json.JsonSerializer.SerializeToElement(new { request, response }), cancellationToken);
             return response;
         }
     }

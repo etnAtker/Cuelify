@@ -36,7 +36,7 @@ public sealed class ParakeetAcceptanceTests
         var original = (await AtomicFile.ReadJsonAsync<ChunkingResult>(Environment.GetEnvironmentVariable("CUELIFY_PARAKEET_CHUNKS")!, default))!;
         var index = int.Parse(Environment.GetEnvironmentVariable("CUELIFY_PARAKEET_INDICES")!.Split(',')[0]);
         var source = original.Files.Single(f => f.Chunk.Index == index);
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var prepared = await jobs.PrepareChunksAsync(source.Path, settings, Path.Combine(root, "prepared"), false, new Progress<TranscriptionProgress>(), default);
         var input = prepared.Files[0].Path;
         await using var client = new CrispAsrClient(settings.CrispOptions(), Path.Combine(root, "raw"));
@@ -55,8 +55,8 @@ public sealed class ParakeetAcceptanceTests
         try { using var process = Process.GetProcessById(lastPid); Assert.True(process.HasExited); }
         catch (ArgumentException) { }
         await AtomicFile.WriteTextAsync(Path.Combine(root, "runtime.log"), log, true, default);
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new { SamePidAcrossWarmCalls = true, SameWords = true,
-            Cancelled = true, OriginalProcessExited = true, Restarted = true, Released = true }, default);
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), JsonSerializer.SerializeToElement(new { SamePidAcrossWarmCalls = true, SameWords = true,
+            Cancelled = true, OriginalProcessExited = true, Restarted = true, Released = true }), default);
     }
 
     [ParakeetGpuFact]
@@ -75,7 +75,7 @@ public sealed class ParakeetAcceptanceTests
         var originals = await AtomicFile.ReadJsonAsync<ChunkingResult>(sourcePath, default) ?? throw new InvalidDataException("缓存分片清单缺失。");
         var indices = Environment.GetEnvironmentVariable("CUELIFY_PARAKEET_INDICES")!.Split(',').Select(int.Parse).ToHashSet();
         var store = new ProjectStore(root); var project = new ProjectDocument { Name = "Parakeet 正式流程验证" };
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var executor = new ProjectTaskService(jobs, store, () => "", _ => "");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var progress = new Progress<ProjectTaskProgress>(); var cases = new List<object>();
@@ -83,7 +83,7 @@ public sealed class ParakeetAcceptanceTests
         foreach (var original in originals.Files.Where(f => indices.Contains(f.Chunk.Index)).OrderBy(f => f.Chunk.Index))
         {
             Assert.True(await ChunkingPipeline.ValidAsync(original, timeout.Token));
-            var task = new MediaTaskDocument { InputPath = original.Path, Options = JsonSerializer.SerializeToElement(settings) };
+            var task = new MediaTaskDocument { InputPath = original.Path };
             project.MediaIds.Add(task.Id); await store.SaveAsync(project, timeout.Token); await store.SaveTaskAsync(project.Id, task, timeout.Token);
             var watch = Stopwatch.StartNew();
             await executor.RunStageAsync(project, task, TaskStage.Chunking, ProcessingMode.Restart, settings, progress, timeout.Token);
@@ -116,8 +116,8 @@ public sealed class ParakeetAcceptanceTests
             cases.Add(row); Console.WriteLine(JsonSerializer.Serialize(row));
         }
         Assert.Equal(indices.Count, cases.Count);
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new { Mode = "Production ProjectTaskService + DesktopJobService; real Vulkan inference",
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), JsonSerializer.SerializeToElement(new { Mode = "Production ProjectTaskService + DesktopJobService; real Vulkan inference",
             Model = settings.CrispModelId, Aligner = (string?)null, Cases = cases, ResumedRequests = resumedRequests, ResumedCacheHits = resumedHits,
-            SourceManifestUnchanged = sourceHash == await AtomicFile.HashFileAsync(sourcePath, timeout.Token), CloudCalls = 0 }, timeout.Token);
+            SourceManifestUnchanged = sourceHash == await AtomicFile.HashFileAsync(sourcePath, timeout.Token), CloudCalls = 0 }), timeout.Token);
     }
 }

@@ -48,7 +48,7 @@ public partial class MainWindowViewModel
     {
         await _jobs.ReleaseEmbeddedModelAsync();
         var progress = LlamaProgress(token);
-        var installation = await Task.Run(() => _packages.DownloadAsync(_store.Root, progress, token), token);
+        var installation = await Task.Run(() => _packages.DownloadAsync(_store.RuntimesRoot, progress, token), token);
         ApplyLlamaServer(installation.ServerPath, installation.Version);
         LlamaInstallStatus = "llama.cpp 已下载并解压。保存设置后用于新的处理，可测试本地翻译。";
         AddLog($"llama.cpp 已安装：{installation.Version}（Windows x64 Vulkan）。");

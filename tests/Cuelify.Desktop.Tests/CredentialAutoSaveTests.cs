@@ -82,19 +82,28 @@ public sealed class CredentialAutoSaveTests
         using var fixture = new Fixture(); await using var model = fixture.Model(); await model.InitializeCommand.ExecuteAsync(null);
         var path = Path.Combine(fixture.Root, "media.mp4"); await File.WriteAllTextAsync(path, "fixture"); await model.AddMediaPathsAsync([path]);
         model.Workspace.SelectedStep = model.Workspace.Steps.Last(); await model.WaitForWorkspaceAsync();
-        var selected = model.Workspace.StepModel!.Settings.ModelKey();
-        Assert.Contains(model.Workspace.Models, m => m.Settings.Provider == TranslationProvider.DeepSeek);
+        static string?[] ProjectModels(MainWindowViewModel owner)
+        {
+            owner.Workspace.SettingsCommand.Execute(null);
+            Assert.True(owner.Workspace.SettingsDialog);
+            var ids = owner.Workspace.ProjectModels.Select(m => m.Id).ToArray();
+            owner.Workspace.CloseDialogCommand.Execute(null);
+            return ids;
+        }
+        var selected = model.Workspace.StepModelText;
+        Assert.Contains("DeepSeek", selected);
+        Assert.Contains(model.Settings.ModelKey(), ProjectModels(model));
         model.ProviderIndex = 0; model.Settings.BaseUrl = "https://models.example/v1"; model.Settings.CloudModel = "saved-model";
         model.TranslationKey = "";
-        var id = model.Settings.ModelKey(); Assert.DoesNotContain(model.Workspace.Models, m => m.Settings.ModelKey() == id);
+        var id = model.Settings.ModelKey(); Assert.DoesNotContain(id, ProjectModels(model));
         await model.SaveSettingsCommand.ExecuteAsync(null); Assert.Empty(model.Error);
-        Assert.Contains(model.Workspace.Models, m => m.Settings.ModelKey() == id);
+        Assert.Contains(id, ProjectModels(model));
         Assert.Contains(model.PipelineModels, m => m.Settings.ModelKey() == id);
-        Assert.Equal(selected, model.Workspace.StepModel!.Settings.ModelKey());
+        Assert.Equal(selected, model.Workspace.StepModelText);
         await model.LockCredentialsCommand.ExecuteAsync(null);
-        Assert.Contains(model.Workspace.Models, m => m.Settings.ModelKey() == id);
+        Assert.Contains(id, ProjectModels(model));
         await using var fresh = new MainWindowViewModel(fixture.Jobs, fixture.Store, fixture.Dialogs);
         await fresh.InitializeCommand.ExecuteAsync(null);
-        Assert.Empty(fresh.TranslationKey); Assert.Contains(fresh.Workspace.Models, m => m.Settings.ModelKey() == id);
+        Assert.Empty(fresh.TranslationKey); Assert.Contains(id, ProjectModels(fresh));
     }
 }

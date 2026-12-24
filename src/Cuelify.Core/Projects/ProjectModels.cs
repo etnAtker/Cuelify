@@ -10,8 +10,6 @@ public enum StageOperation { Generate, Retranslate }
 
 public sealed class StageRecord
 {
-    public bool Archived { get; set; }
-    public string ImportedFromVersionId { get; set; } = "";
     public TaskStage? UpstreamStage { get; set; }
     public string UpstreamVersionId { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
@@ -27,8 +25,8 @@ public sealed class StageRecord
     public string OutputIdentity { get; set; } = "";
     public JsonElement? Settings { get; set; }
     public string ResultPath { get; set; } = "";
-    public string PreviousResultPath { get; set; } = "";
-    public JsonElement? PreviousSettings { get; set; }
+    public string PreviousVersionId { get; set; } = "";
+    public List<string>? RetranslateIds { get; set; }
     public List<string> FailedUnits { get; set; } = [];
     public Dictionary<string, ProcessingState> UnitStates { get; set; } = [];
     public bool WorkPlanKnown { get; set; }
@@ -42,17 +40,17 @@ public sealed class StageRecord
 
 public sealed class MediaTaskDocument
 {
-    public int SchemaVersion { get; set; } = 3;
+    public int SchemaVersion { get; set; } = 4;
+    public long Revision { get; set; }
+    public Dictionary<TaskStage, string> CurrentVersions { get; set; } = [];
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string InputPath { get; set; } = "";
-    public JsonElement? Options { get; set; }
     public TimeSpan? Duration { get; set; }
     public string? SourceSha256 { get; set; }
-    public Dictionary<TaskStage, string> ModelOverrides { get; set; } = [];
-    public StageRecord Chunking { get; set; } = new();
-    public StageRecord Asr { get; set; } = new();
-    public StageRecord Subtitles { get; set; } = new();
-    public StageRecord Translation { get; set; } = new();
+    [JsonIgnore] public StageRecord Chunking { get; set; } = new();
+    [JsonIgnore] public StageRecord Asr { get; set; } = new();
+    [JsonIgnore] public StageRecord Subtitles { get; set; } = new();
+    [JsonIgnore] public StageRecord Translation { get; set; } = new();
     public StageRecord Stage(TaskStage stage) => stage switch
     { TaskStage.Chunking => Chunking, TaskStage.Asr => Asr, TaskStage.Subtitles => Subtitles, _ => Translation };
     [JsonIgnore] public IEnumerable<StageRecord> Stages => [Chunking, Asr, Subtitles, Translation];
@@ -71,21 +69,23 @@ public sealed class MediaTaskDocument
 
 public sealed class ProjectDocument
 {
-    public int SchemaVersion { get; set; } = 1;
+    public int SchemaVersion { get; set; } = 2;
+    public long Revision { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "新项目";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ModifiedAt { get; set; } = DateTimeOffset.UtcNow;
-    public DateTimeOffset LastOpenedAt { get; set; } = DateTimeOffset.UtcNow;
-    public JsonElement? DefaultSettings { get; set; }
+    [JsonIgnore] public DateTimeOffset LastOpenedAt { get; set; } = DateTimeOffset.UtcNow;
+    public JsonElement? Options { get; set; }
+    public Dictionary<TaskStage, string> ModelOverrides { get; set; } = [];
     public List<string> MediaIds { get; set; } = [];
-    public List<string> RemovedMediaIds { get; set; } = [];
     public BatchRunDocument? Batch { get; set; }
     public override string ToString() => Name;
 }
 
 public sealed class BatchRunDocument
 {
+    public JsonElement? Settings { get; set; }
     public bool FailedOnly { get; set; }
     public ProcessingState State { get; set; }
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -96,7 +96,6 @@ public sealed class BatchMediaPlan
 {
     public string SkipReason { get; set; } = "";
     public string MediaId { get; set; } = "";
-    public JsonElement? Settings { get; set; }
     public ProcessingState State { get; set; }
     public List<TaskStage> Stages { get; set; } = [];
 }

@@ -77,7 +77,7 @@ public sealed class ParakeetWorkflowTests
             new ChunkingResult("prepared", TimeSpan.FromSeconds(5), "", "fixture.pcm", []), default);
         var executor = new ProjectTaskService(fixture.Jobs, store, () => "", _ => "");
         await executor.RunStageAsync(project, task, TaskStage.Asr, ProcessingMode.RetryFailed, settings, new Progress<ProjectTaskProgress>(), default);
-        Assert.Equal("parakeet-old.gguf", fixture.Jobs.RecognitionSettings!.CrispModelPath);
+        Assert.Equal("parakeet-new.gguf", fixture.Jobs.RecognitionSettings!.CrispModelPath);
         await executor.RunStageAsync(project, task, TaskStage.Asr, ProcessingMode.Restart, settings, new Progress<ProjectTaskProgress>(), default);
         Assert.Equal("parakeet-new.gguf", fixture.Jobs.RecognitionSettings!.CrispModelPath);
         await executor.RunStageAsync(project, task, TaskStage.Chunking, ProcessingMode.Restart, settings, new Progress<ProjectTaskProgress>(), default);
@@ -85,21 +85,14 @@ public sealed class ParakeetWorkflowTests
     }
 
     [Fact]
-    public async Task ExistingQwenFieldsAreImportedWithoutAffectingNewModelDefaults()
+    public async Task PreviousModelPathsAreNotImported()
     {
         using var fixture = new Fixture();
-        const string json = """{"SchemaVersion":6,"SpeechProvider":1,"CrispModelPath":"qwen-legacy.gguf","CrispAlignerPath":"aligner-legacy.gguf","ChunkTargetSeconds":180,"ChunkMaximumSeconds":300,"ChunkSearchSeconds":30,"OverlapMs":400}""";
+        const string json = """{"SchemaVersion":6,"CrispModelPath":"old.gguf"}""";
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, "settings.json"), json);
-        var settings = (await fixture.Store.LoadAsync())!;
-        Assert.Equal("qwen-legacy.gguf", settings.CrispModelPath); Assert.Equal("aligner-legacy.gguf", settings.CrispAlignerPath);
-        Assert.Equal(30, settings.ChunkTargetSeconds); Assert.Equal(30, settings.ChunkMaximumSeconds);
-        Assert.Equal(5, settings.ChunkSearchSeconds); Assert.Equal(400, settings.OverlapMs);
-        var snapshot = ConfigurationStore.ReadSnapshot(JsonSerializer.Deserialize<JsonElement>(json))!;
-        Assert.Equal(settings.RecognitionChunks(), snapshot.RecognitionChunks());
-        Assert.Equal(settings.CrispModelPath, snapshot.CrispModelPath);
-        settings.CrispModelId = CrispAsrModels.Parakeet.Id;
-        Assert.Equal(10, settings.ChunkTargetSeconds); Assert.Equal(12, settings.ChunkMaximumSeconds);
-        Assert.Equal(250, settings.OverlapMs);
+        var settings = await fixture.Store.LoadAsync();
+        Assert.NotEqual("old.gguf", settings!.CrispModelPath);
+        Assert.Equal("scribe_v3", settings.AsrModel);
     }
 
     [Fact]
@@ -109,7 +102,7 @@ public sealed class ParakeetWorkflowTests
         settings.SpeechProvider = SpeechProvider.CrispASR; settings.CrispModelId = CrispAsrModels.Parakeet.Id;
         var input = new PreparedChunk(new(0, TimeSpan.Zero, TimeSpan.FromSeconds(27.5), false), "missing.wav", 0, "");
         var prepared = new ChunkingResult("prepared", input.Chunk.Duration, "", "missing.pcm", [input]);
-        await using var jobs = new DesktopJobService(fixture.Root);
+        await using var jobs = new DesktopJobService();
         var error = await Assert.ThrowsAsync<ArgumentException>(() => jobs.RecognizeChunksAsync(prepared, settings, "", Path.Combine(fixture.Root, "recognition"),
             false, null, new Progress<TranscriptionProgress>(), default));
         Assert.Contains("12", error.Message); Assert.Contains("重新执行分片", error.Message);
@@ -126,6 +119,7 @@ public sealed class ParakeetWorkflowTests
         await model.DownloadCrispModelsCommand.ExecuteAsync(null);
         Assert.Equal(new[] { CrispAsrModels.Parakeet.Id }, downloads.Ids);
         var parakeetPath = model.Settings.CrispModelPath;
+        Assert.Equal(Path.Combine(fixture.Root, "Models", CrispAsrModels.Parakeet.DefaultFileName), parakeetPath);
         Assert.Equal(new string('a', 64), model.Settings.ModelFiles[CrispAsrModels.Parakeet.Id].Sha256);
         model.Settings.CrispModelPath = parakeetPath;
         Assert.Equal(new string('a', 64), model.Settings.ModelFiles[CrispAsrModels.Parakeet.Id].Sha256);
@@ -181,8 +175,10 @@ public sealed class ParakeetWorkflowTests
         await model.SaveSettingsCommand.ExecuteAsync(null);
         model.ProjectName = "模型选择测试"; await model.CreateProjectCommand.ExecuteAsync(null);
         await model.AddMediaPathsAsync(["fixture.wav"]);
+        model.Workspace.SettingsCommand.Execute(null);
         model.Workspace.SpeechProviderIndex = 1; model.Workspace.SelectedCrispModel = CrispAsrModels.Parakeet;
-        await model.Workspace.SaveSpeechModelCommand.ExecuteAsync(null);
+        await model.Workspace.SubmitDialogCommand.ExecuteAsync(null);
+        Assert.Empty(model.Workspace.DialogError);
         await model.RunStageCommand.ExecuteAsync("Chunking:Restart");
         await model.RunStageCommand.ExecuteAsync("Asr:Restart");
         Assert.Equal("", model.Error);
@@ -197,6 +193,7 @@ public sealed class ParakeetWorkflowTests
         public List<string> Ids { get; } = [];
         public async Task<EmbeddedModelFile> DownloadAsync(EmbeddedModel model, string root, IProgress<ModelDownloadProgress> progress, CancellationToken token)
         {
+            Directory.CreateDirectory(root);
             Ids.Add(model.Id); var path = Path.Combine(root, model.DefaultFileName);
             await File.WriteAllTextAsync(path, "GGUF fixture", token);
             return new(path, new string('a', 64));

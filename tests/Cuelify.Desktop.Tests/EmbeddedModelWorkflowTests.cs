@@ -21,7 +21,8 @@ public sealed class EmbeddedModelWorkflowTests
         var previous = fixture.Store.CreateDefaults(); previous.Models.Remove(qwenId);
         var snapshot = StageSettingsSnapshot.Capture(Cuelify.Core.Projects.TaskStage.Subtitles, previous).GetRawText();
         var previousDefaults = System.Text.Json.JsonSerializer.Serialize(previous.PipelineModelDefaults);
-        await AtomicFile.WriteJsonAsync(Path.Combine(fixture.Root, "settings.json"), previous, default);
+        await AtomicFile.WriteJsonAsync(Path.Combine(fixture.Root, "settings.json"), System.Text.Json.JsonSerializer.SerializeToElement(previous), default);
+        Directory.CreateDirectory(fixture.Store.ModelsRoot);
         var path = fixture.Store.DefaultModelPath(qwen); await File.WriteAllTextAsync(path, "GGUF已有模型");
         await using var model = fixture.Model(downloads); await model.InitializeCommand.ExecuteAsync(null);
         Assert.Equal(previous.LocalModelId, model.Settings.LocalModelId);
@@ -29,7 +30,7 @@ public sealed class EmbeddedModelWorkflowTests
         Assert.Equal(snapshot, StageSettingsSnapshot.Capture(Cuelify.Core.Projects.TaskStage.Subtitles, model.Settings).GetRawText());
         Assert.Contains(qwen, model.EmbeddedModels);
         Assert.Contains(model.PipelineModels, choice => choice.Settings.ModelKey() == qwenId);
-        Assert.Equal(path, model.Settings.Models[qwenId].Parameters[nameof(AppSettings.ModelPath)].GetString());
+        Assert.DoesNotContain(nameof(AppSettings.ModelPath), model.Settings.Models[qwenId].Parameters.Keys);
         model.Settings.Provider = TranslationProvider.Local; model.SelectedEmbeddedModel = qwen;
         Assert.Equal(path, model.Settings.ModelPath); Assert.Equal("模型文件已存在", model.ModelFileStatus);
         await model.SaveSettingsCommand.ExecuteAsync(null);
@@ -56,7 +57,7 @@ public sealed class EmbeddedModelWorkflowTests
     }
 
     [Fact]
-    public async Task DefaultsUseConfigurationFolderAndOldSchemaIsBackedUpWithoutMigration()
+    public async Task DefaultsUseConfigurationFolderAndLeaveOldSettingsAlone()
     {
         using var fixture = new Fixture();
         var fresh = fixture.Store.CreateDefaults();
@@ -66,9 +67,9 @@ public sealed class EmbeddedModelWorkflowTests
         await File.WriteAllTextAsync(Path.Combine(fixture.Root, "settings.json"), previous);
         var loaded = (await fixture.Store.LoadAsync())!;
         Assert.Equal(fresh.ModelPath, loaded.ModelPath); Assert.Equal(4, loaded.TranslationConcurrency);
-        Assert.Equal(previous, await File.ReadAllTextAsync(Directory.GetFiles(fixture.Root, "settings.previous-*.json").Single()));
+        Assert.Equal(previous, await File.ReadAllTextAsync(Path.Combine(fixture.Root, "settings.json")));
         Assert.Equal("保留模型", await File.ReadAllTextAsync(oldPath));
-        Assert.Contains("备份", fixture.Store.LastLoadNotice);
+        Assert.Contains("保留", fixture.Store.LastLoadNotice);
         Assert.Empty(loaded.PipelineLibrary); Assert.Equal(AppSettings.CurrentSchemaVersion, loaded.SchemaVersion);
     }
 
@@ -80,7 +81,7 @@ public sealed class EmbeddedModelWorkflowTests
         model.Settings.Provider = TranslationProvider.Local;
         await model.DownloadModelCommand.ExecuteAsync(null);
         var firstPath = model.Settings.ModelPath; var firstHash = model.Settings.ModelSha256;
-        Assert.Equal(Path.Combine(fixture.Root, EmbeddedModelCatalog.Default.DefaultFileName), firstPath);
+        Assert.Equal(Path.Combine(fixture.Root, "Models", EmbeddedModelCatalog.Default.DefaultFileName), firstPath);
         Assert.True(model.HasUnsavedSettings); Assert.Contains("校验", model.ModelDownloadStatus);
         var local = model.Settings.ModelKey();
         model.Settings.PipelineModelDefaults[model.Settings.GetPipeline().Id][Cuelify.Core.Projects.TaskStage.Subtitles] = local;
@@ -97,7 +98,7 @@ public sealed class EmbeddedModelWorkflowTests
         model.SelectedEmbeddedModel = EmbeddedModelCatalog.Presets[1]; Assert.Equal(secondPath, model.Settings.ModelPath);
         await model.SaveSettingsCommand.ExecuteAsync(null);
         var reloaded = await fixture.Store.LoadAsync();
-        Assert.Equal(2, reloaded!.ModelFiles.Keys.Count(id => EmbeddedModelCatalog.Presets.Any(m => m.Id == id)));
+        Assert.Equal(EmbeddedModelCatalog.Presets.Count, reloaded!.ModelFiles.Keys.Count(id => EmbeddedModelCatalog.Presets.Any(m => m.Id == id)));
         Assert.All(Cuelify.Infrastructure.Speech.CrispAsrModels.Presets, m => Assert.Contains(m.Id, reloaded.ModelFiles.Keys));
         Assert.Equal(secondPath, reloaded.ModelPath);
         model.Settings.ModelPath = "new-path.gguf"; Assert.Empty(model.Settings.ModelSha256);
@@ -180,6 +181,7 @@ public sealed class EmbeddedModelWorkflowTests
                 try { await Task.Delay(Timeout.Infinite, token); }
                 catch (OperationCanceledException) { Cancelled = true; throw; }
             }
+            Directory.CreateDirectory(root);
             var path = Path.Combine(root, model.DefaultFileName); await File.WriteAllTextAsync(path, "GGUF模拟模型", token);
             return new(path, await AtomicFile.HashFileAsync(path, token));
         }

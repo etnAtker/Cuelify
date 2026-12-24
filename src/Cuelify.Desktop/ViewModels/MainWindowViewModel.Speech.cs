@@ -74,7 +74,7 @@ public partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(CanConfigure))]
     private Task DownloadCrispRuntimeAsync() => RunCrispOperationAsync(async token =>
     {
-        var installation = await Task.Run(() => _crispPackages.DownloadAsync(_store.Root, CrispProgress(token, "CrispASR"), token), token);
+        var installation = await Task.Run(() => _crispPackages.DownloadAsync(_store.RuntimesRoot, CrispProgress(token, "CrispASR"), token), token);
         Settings.CrispProgramPath = installation.ServerPath; Settings.CrispProgramVersion = installation.Version;
         CrispStatus = "CrispASR 已下载并解压，保存设置后用于新的识别。";
     });
@@ -82,11 +82,11 @@ public partial class MainWindowViewModel
     private Task DownloadCrispModelsAsync() => RunCrispOperationAsync(async token =>
     {
         var model = SelectedCrispModel;
-        var file = await Task.Run(() => _downloads.DownloadAsync(model, _store.Root, CrispProgress(token, model.Name), token), token);
+        var file = await Task.Run(() => _downloads.DownloadAsync(model, _store.ModelsRoot, CrispProgress(token, model.Name), token), token);
         Settings.SetSpeechModelFile(model.Id, file);
         if (CrispAsrModels.Describe(model.Id).Aligner is { } aligner)
         {
-            file = await Task.Run(() => _downloads.DownloadAsync(aligner, _store.Root, CrispProgress(token, "对齐模型"), token), token);
+            file = await Task.Run(() => _downloads.DownloadAsync(aligner, _store.ModelsRoot, CrispProgress(token, "对齐模型"), token), token);
             Settings.SetSpeechModelFile(aligner.Id, file);
         }
         CrispStatus = "模型已下载并校验，保存设置后用于新的识别。";

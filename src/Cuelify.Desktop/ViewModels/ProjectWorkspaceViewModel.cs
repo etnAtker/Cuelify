@@ -34,11 +34,14 @@ public sealed record ChunkRow(PreparedChunk File, string State)
 }
 public sealed record ResultVersion(StageRecord Record, bool Current)
 {
-    public string Label => $"{(Current ? "当前" : "历史")} · {Record.UpdatedAt?.ToLocalTime():MM-dd HH:mm:ss} · {MediaTaskItem.Describe(Record)}{(Record.ImportedFromVersionId.Length > 0 ? " · 旧联合结果导入" : "")}";
+    public string Label => $"{(Current ? "当前" : "历史")} · {Record.UpdatedAt?.ToLocalTime():MM-dd HH:mm:ss} · {MediaTaskItem.Describe(Record)}";
 }
+public sealed record ProjectModelChoice(string? Id, string Name) { public override string ToString() => Name; }
 public sealed record ModelChoice(string Name, AppSettings Settings) { public override string ToString() => Name; }
 public sealed record ProcessChoice(string Name, string Operation, string Scope, bool Available, string Reason = "")
 {
+    public bool IsPrimary => Operation.EndsWith(":Complete", StringComparison.Ordinal) || Operation.EndsWith(":RetryFailed", StringComparison.Ordinal);
+    public string Hint => Available ? Scope : Reason;
     public override string ToString() => Name;
 }
 public sealed record BatchPreviewRow(string MediaId, string Name, string Settings, string Plan, bool Included);
@@ -57,11 +60,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     private string? _projectId;
     private MediaTaskDocument? _task;
     private ProjectDocument? _dialogProject;
-    private MediaTaskItem? _dialogMedia;
-    private SegmentationMethod _segmentationMethod;
     private readonly Dictionary<TaskStage, string> _previews = [];
-    private bool _loadingModel;
-    private string? _loadedStepModelId;
     public ProjectWorkspaceViewModel(MainWindowViewModel owner, ProjectStore store)
     {
         _owner = owner; _store = store;
@@ -72,26 +71,12 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         RenameCommand = new RelayCommand(() => OpenName(true));
         SetCurrentCommand = new AsyncRelayCommand(SetCurrentAsync, () => CanSetCurrent);
         StepOperationCommand = new AsyncRelayCommand<ProcessChoice>(ExecuteStepOperationAsync, choice => CanProcess && choice?.Available == true);
-        SaveStepModelCommand = new AsyncRelayCommand(SaveStepModelAsync, () => _owner.CanManageProject && StepModel is not null);
-        UsePipelineDefaultCommand = new AsyncRelayCommand(async () =>
-        {
-            if (_owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media) return;
-            await _owner.UsePipelineDefaultAsync(project, media, ResultStage);
-            LoadStepModel(); RebuildStepOperations(); Refresh();
-        }, () => _owner.CanManageProject && NeedsModel && _task?.ModelOverrides.ContainsKey(ResultStage) == true);
         OpenRequestsCommand = new AsyncRelayCommand(async () =>
         {
             if (_projectId is null || _mediaId is null || Version is null) return;
             await _owner.ShowRequestHistoryAsync(_store.StageDirectory(_projectId, _mediaId, ResultStage, Version.Record.Version),
                 $"{_owner.SelectedMedia?.Name} · {SelectedStep?.Name} · {Version.Label}", Selection.SelectedItems.OfType<CueRow>().ToArray());
         }, () => ShowCues && Version is not null);
-        SaveSpeechModelCommand = new AsyncRelayCommand(async () =>
-        {
-            if (!_owner.CanManageProject || _owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media || !IsCrispSpeech && string.IsNullOrWhiteSpace(SpeechModel)) return;
-            var settings = _owner.MediaSettings(media); settings.AsrModel = SpeechModel.Trim();
-            settings.SpeechProvider = (SpeechProvider)SpeechProviderIndex; settings.CrispModelId = SelectedCrispModel.Id;
-            await _owner.SaveMediaSettingsAsync(project, media, settings);
-        }, () => _owner.CanManageProject);
         SettingsCommand = new RelayCommand(OpenSettings);
         CloseDialogCommand = new RelayCommand(CloseDialog);
         SubmitDialogCommand = new AsyncRelayCommand(SubmitDialogAsync);
@@ -99,8 +84,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         ResumeBatchCommand = new RelayCommand(() => OpenBatch(true));
         ExportCommand = new AsyncRelayCommand(ExportAsync, () => CanExport);
         RetranslateSelectedCommand = new AsyncRelayCommand(() => ExecuteStepOperationAsync(StepOperations.FirstOrDefault(c => c.Operation == "TranslationSelected")), () => CanRetranslateSelected);
-        RemoveCommand = new AsyncRelayCommand(async () => await owner.RemoveSelectedMediaAsync());
-        UndoRemoveCommand = new AsyncRelayCommand(async () => await owner.UndoRemoveAsync());
+        RemoveCommand = new AsyncRelayCommand(owner.DeleteSelectedMediaAsync);
         LocateCommand = new AsyncRelayCommand(async () => await owner.LocateSelectedMediaAsync());
     }
     public ObservableCollection<ProjectListItem> ProjectItems { get; } = [];
@@ -113,25 +97,23 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     private IReadOnlyList<CueRow> _allCues = [];
     public SelectionModel<CueRow> Selection => _previewRows.Selection;
     public ObservableCollection<ResultVersion> Versions { get; } = [];
-    public ObservableCollection<ModelChoice> Models { get; } = [];
     public ObservableCollection<SubtitlePipelineProfile> Pipelines { get; } = [];
     public ObservableCollection<ProcessChoice> StepOperations { get; } = [];
     public ObservableCollection<StepItem> Steps { get; } = [];
     [ObservableProperty] private StepItem? selectedStep;
-    [ObservableProperty] private ModelChoice? stepModel;
-    [ObservableProperty] private string speechModel = "scribe_v2";
+    [ObservableProperty] private string speechModel = "scribe_v3";
+    public IReadOnlyList<string> ScribeModels => _owner.Settings.ScribeModels;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsCrispSpeech))] private int speechProviderIndex;
     public string[] SpeechProviders => _owner.SpeechProviderNames;
     public bool IsCrispSpeech => SpeechProviderIndex == (int)SpeechProvider.CrispASR;
     public IReadOnlyList<Cuelify.Infrastructure.Translation.Local.EmbeddedModel> CrispModels => _owner.CrispModels;
     [ObservableProperty] private Cuelify.Infrastructure.Translation.Local.EmbeddedModel selectedCrispModel = Cuelify.Infrastructure.Speech.CrispAsrModels.Default;
-    public IAsyncRelayCommand SaveSpeechModelCommand { get; }
     public ObservableCollection<BatchPreviewRow> BatchRows { get; } = [];
     [ObservableProperty] private int resultTab = 2;
     [ObservableProperty] private bool segmentationView;
     [ObservableProperty] private bool failedOnly;
     [ObservableProperty] private ResultVersion? version;
-    [ObservableProperty] private string resultSettings = "";
+    [ObservableProperty] private string stepModelText = "";
     [ObservableProperty] private string resultError = "";
     [ObservableProperty] private string flow = "";
     [ObservableProperty] private bool isOldVersion;
@@ -144,7 +126,11 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     [ObservableProperty] private string nameDraft = "";
     [ObservableProperty] private string sourceDraft = "自动识别";
     [ObservableProperty] private string targetDraft = "中文";
-    [ObservableProperty] private SubtitlePipelineProfile? pipelineDraft;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(DraftNeedsSegmentation))] private SubtitlePipelineProfile? pipelineDraft;
+    public bool DraftNeedsSegmentation => PipelineDraft?.Method == SegmentationMethod.Model;
+    public ObservableCollection<ProjectModelChoice> ProjectModels { get; } = [];
+    [ObservableProperty] private ProjectModelChoice? segmentationDraft;
+    [ObservableProperty] private ProjectModelChoice? translationDraft;
     [ObservableProperty] private bool batchFailedOnly;
     [ObservableProperty] private bool resumeBatch;
     [ObservableProperty] private bool keepResumeSettings = true;
@@ -171,7 +157,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public bool NameDialog => DialogKind is "new" or "rename";
     public bool SettingsDialog => DialogKind == "settings";
     public bool BatchDialog => DialogKind == "batch";
-    public string DialogMediaName => _dialogMedia?.Name ?? _dialogProject?.Name ?? "";
+    public string DialogMediaName => _dialogProject?.Name ?? "";
     public bool CanSubmit => _owner.CanManageProject && (NameDialog ? !string.IsNullOrWhiteSpace(NameDraft) :
         SettingsDialog ? PipelineDraft is not null && !string.IsNullOrWhiteSpace(TargetDraft) :
         BatchDialog && BatchRows.Any(r => r.Included));
@@ -188,27 +174,22 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public bool ShowChunks => ResultStage == TaskStage.Chunking;
     public bool ShowCues => ResultStage is TaskStage.Subtitles or TaskStage.Translation;
     public bool ShowTranslation => ResultStage == TaskStage.Translation;
-    public bool NeedsModel => ResultStage == TaskStage.Translation || ResultStage == TaskStage.Subtitles && _segmentationMethod != SegmentationMethod.Program;
-    public bool CanSetCurrent => _owner.CanManageProject && Version is { Record.Archived: false } && _task?.Stage(ResultStage).Version != Version.Record.Version;
+    public int SourceColumnSpan => ShowTranslation ? 1 : 2;
+    public string SelectionSummary => Selection.Count == 0 ? "" : $"已选 {Selection.Count} 条";
+    public string StepHint => Version is { Current: false } ? "正在预览历史版本。步骤操作仍使用当前版本。" :
+        StepOperations.FirstOrDefault() is { Available: false } choice ? choice.Reason : "";
+    public bool CanSetCurrent => _owner.CanManageProject && Version is not null && _task?.Stage(ResultStage).Version != Version.Record.Version;
     public string CurrentVersionText => Version is null ? IsActiveStep ? "正在处理" : "未开始" : Version.Record.Version == _task?.Stage(ResultStage).Version ? "当前版本" : "预览历史版本";
     public IAsyncRelayCommand SetCurrentCommand { get; }
     public IAsyncRelayCommand<ProcessChoice> StepOperationCommand { get; }
-    public IAsyncRelayCommand SaveStepModelCommand { get; }
-    public IAsyncRelayCommand UsePipelineDefaultCommand { get; }
     public IAsyncRelayCommand OpenRequestsCommand { get; }
-    public string StepModelSource => !NeedsModel ? "" : StepModel?.Settings.ModelKey() != _loadedStepModelId ? "模型选择尚未保存。" :
-        _task?.ModelOverrides.ContainsKey(ResultStage) == true ? "此媒体指定模型；继续与失败重试沿用版本中的模型。" :
-        "使用管线默认模型；继续与失败重试沿用版本中的模型。";
     public string AuditWarning => Version?.Record.AuditWarning ?? "";
     public bool HasAuditWarning => AuditWarning.Length > 0;
-    public string ModelAndResultSettings => NeedsModel ? StepModelSource + " · " + ResultSettings : ResultSettings;
-    partial void OnResultSettingsChanged(string value) => OnPropertyChanged(nameof(ModelAndResultSettings));
-    public string EmptySubtitleText => FailedOnly ? "没有失败的字幕" : SegmentationView ? "尚未生成分句" : "尚未生成字幕";
-    public bool CanRetranslateSelected => _owner.CanManageProject && !IsOldVersion && Selection.Count > 0 && _task?.Translation.ResultPath.Length > 0;
+    public string EmptySubtitleText => ShowTranslation && FailedOnly ? "没有失败的字幕" : SegmentationView ? "尚未生成分句" : "尚未生成字幕";
+    public bool CanRetranslateSelected => _owner.CanManageProject && !IsOldVersion && _allCues.Count > 0 && Selection.Count > 0 && _task?.Translation.ResultPath.Length > 0;
     public string ExportText => IsOldVersion ? "导出此旧版本…" : "导出 SRT…";
     public string BatchSummary => $"处理 {BatchRows.Count(r => r.Included)} 个 · 跳过 {BatchRows.Count(r => !r.Included)} 个";
     public bool HasInterruptedBatch => _owner.SelectedProject?.Batch is { State: ProcessingState.Interrupted or ProcessingState.Cancelled or ProcessingState.Failed or ProcessingState.PartialFailure };
-    public bool HasRemovedMedia => _owner.SelectedProject?.RemovedMediaIds.Count > 0;
     public bool SourceMissing => _task is not null && !File.Exists(_task.InputPath);
     public IAsyncRelayCommand<ProjectListItem> OpenProjectCommand { get; }
     public IRelayCommand NewProjectCommand { get; }
@@ -222,7 +203,6 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     public IAsyncRelayCommand ExportCommand { get; }
     public IAsyncRelayCommand RetranslateSelectedCommand { get; }
     public IAsyncRelayCommand RemoveCommand { get; }
-    public IAsyncRelayCommand UndoRemoveCommand { get; }
     public IAsyncRelayCommand LocateCommand { get; }
     public string[] SourceLanguages => _owner.SourceLanguageNames;
     public void Refresh()
@@ -230,13 +210,11 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         _owner.RefreshActivityVisibility();
         foreach (var name in new[] { nameof(HasActiveProgress), nameof(ActiveProgressPercent), nameof(ActiveProgressText), nameof(IsActiveStep) }) OnPropertyChanged(name);
         foreach (var name in new[] { nameof(CanSubmit), nameof(HasProjects), nameof(HasWords), nameof(HasChunks), nameof(HasCues), nameof(HasVersions), nameof(HasFailedUnits),
-            nameof(CanRetranslateSelected), nameof(ExportText), nameof(BatchSummary), nameof(HasInterruptedBatch), nameof(HasRemovedMedia), nameof(SourceMissing), nameof(HasResultError), nameof(EmptySubtitleText), nameof(ShowSubtitleTools), nameof(CanProcess) }) OnPropertyChanged(name);
-        foreach (var name in new[] { nameof(ShowWords), nameof(ShowChunks), nameof(ShowCues), nameof(ShowTranslation), nameof(NeedsModel), nameof(CanSetCurrent), nameof(CurrentVersionText) }) OnPropertyChanged(name);
-        SetCurrentCommand.NotifyCanExecuteChanged(); SaveStepModelCommand.NotifyCanExecuteChanged();
-        UsePipelineDefaultCommand.NotifyCanExecuteChanged(); OpenRequestsCommand.NotifyCanExecuteChanged();
-        OnPropertyChanged(nameof(StepModelSource)); OnPropertyChanged(nameof(AuditWarning));
-        OnPropertyChanged(nameof(HasAuditWarning)); OnPropertyChanged(nameof(ModelAndResultSettings));
-        SaveSpeechModelCommand.NotifyCanExecuteChanged();
+            nameof(CanRetranslateSelected), nameof(ExportText), nameof(BatchSummary), nameof(HasInterruptedBatch), nameof(SourceMissing), nameof(HasResultError), nameof(EmptySubtitleText), nameof(ShowSubtitleTools), nameof(CanProcess) }) OnPropertyChanged(name);
+        foreach (var name in new[] { nameof(ShowWords), nameof(ShowChunks), nameof(ShowCues), nameof(ShowTranslation), nameof(CanSetCurrent), nameof(CurrentVersionText) }) OnPropertyChanged(name);
+        SetCurrentCommand.NotifyCanExecuteChanged(); OpenRequestsCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(AuditWarning)); OnPropertyChanged(nameof(HasAuditWarning));
+        OnPropertyChanged(nameof(SourceColumnSpan)); OnPropertyChanged(nameof(SelectionSummary)); OnPropertyChanged(nameof(StepHint));
         ExportCommand.NotifyCanExecuteChanged(); RetranslateSelectedCommand.NotifyCanExecuteChanged();
         StepOperationCommand.NotifyCanExecuteChanged();
     }
@@ -263,30 +241,28 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
     {
         if (_selectingMedia || _task is null) return;
         _selectingMedia = true; ResultTab = value is null ? 0 : Steps.IndexOf(value); SegmentationView = value?.Kind == TaskStage.Subtitles; _selectingMedia = false;
-        LoadStepModel(); RebuildStepOperations(); _owner.ObserveWorkspaceTask(LoadVersionsAsync()); Refresh();
+        RebuildStepOperations(); _owner.ObserveWorkspaceTask(LoadVersionsAsync()); Refresh();
     }
-    partial void OnStepModelChanged(ModelChoice? value)
-    { if (!_loadingModel) SaveStepModelCommand.NotifyCanExecuteChanged(); OnPropertyChanged(nameof(StepModelSource)); OnPropertyChanged(nameof(ModelAndResultSettings)); }
-    private void LoadStepModel()
+    internal void RefreshProjectModel()
     {
-        if (_owner.SelectedMedia is not { } media) return;
-        _loadingModel = true;
-        var settings = _owner.MediaSettings(media);
-        var selectedId = settings.StepModelId(ResultStage, media.Document);
-        SpeechModel = settings.AsrModel;
-        SpeechProviderIndex = (int)settings.SpeechProvider; SelectedCrispModel = Cuelify.Infrastructure.Speech.CrispAsrModels.Get(settings.CrispModelId);
-        Models.Clear(); foreach (var choice in _owner.WorkspaceModels(settings)) Models.Add(choice);
-        StepModel = Models.FirstOrDefault(m => m.Settings.ModelKey() == selectedId);
-        _loadedStepModelId = StepModel?.Settings.ModelKey();
-        _loadingModel = false;
+        if (Version is null && _task is not null && _owner.SelectedProject is { } project)
+            StepModelText = DescribeModel(ResultStage, _owner.ProjectSettings(project), false);
     }
-    internal void RefreshModels()
+
+    private static string DescribeModel(TaskStage kind, AppSettings settings, bool version)
     {
-        var draft = StepModel?.Settings.ModelKey(); var hasDraft = draft is not null && draft != _loadedStepModelId;
-        if (_owner.SelectedMedia is not null) LoadStepModel();
-        if (hasDraft) StepModel = Models.FirstOrDefault(m => m.Settings.ModelKey() == draft) ?? StepModel;
-        RebuildStepOperations(); Refresh();
+        if (kind == TaskStage.Chunking) return "";
+        var source = version ? "此版本" : "项目设置";
+        if (kind == TaskStage.Asr)
+            return settings.SpeechProvider == SpeechProvider.CrispASR
+                ? $"{source} · CrispASR · {Cuelify.Infrastructure.Speech.CrispAsrModels.Get(settings.CrispModelId).Name}"
+                : $"{source} · ElevenLabs · {settings.AsrModel}";
+        if (!StageExecutionPolicy.NeedsModel(kind, settings)) return $"{source} · 程序分句";
+        if (version) return $"{source} · {settings.ModelName()}";
+        return settings.StepModelId(kind) is { } id && settings.Models.TryGetValue(id, out var profile)
+            ? $"{source} · {profile.Name}" : "请在项目设置中选择模型";
     }
+
     private async Task ExecuteStepOperationAsync(ProcessChoice? choice)
     {
         if (!CanProcess || choice?.Available != true || _owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media) return;
@@ -301,26 +277,17 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         if (_owner.SelectedMedia is { } media)
             foreach (var choice in _owner.StepProcessChoices(media, ResultStage)) StepOperations.Add(choice);
     }
-    private async Task SaveStepModelAsync()
-    {
-        if (_owner.SelectedProject is not { } project || _owner.SelectedMedia is not { } media || StepModel is null) return;
-        await _owner.SaveStepModelAsync(project, media, ResultStage, StepModel);
-        _loadedStepModelId = StepModel.Settings.ModelKey();
-        RebuildStepOperations(); Refresh();
-    }
     private async Task SetCurrentAsync()
     {
         if (!CanSetCurrent || Version is null || _task is null || _projectId is null) return;
         await _owner.SetWorkspaceCurrentAsync(_projectId, _task, ResultStage, Version.Record);
-        _previews.Clear(); await LoadVersionsAsync(); RebuildStepOperations(); Refresh();
+        _previews.Clear(); await LoadVersionsAsync();
     }
     public async Task SelectAsync(ProjectDocument? project, MediaTaskItem? media)
     {
         var changed = _mediaId != media?.Document.Id || _projectId != project?.Id;
         _mediaId = media?.Document.Id; _projectId = project?.Id; _task = media?.Document;
-        if (_task is null) { ++_resultRevision; Words.Clear(); Chunks.Clear(); Cues.Clear(); Versions.Clear(); CanExport = false; Refresh(); return; }
-        var settings = _owner.MediaSettings(media!);
-        _segmentationMethod = settings.GetPipeline().Method;
+        if (_task is null) { ++_resultRevision; StepModelText = ""; Words.Clear(); Chunks.Clear(); Cues.Clear(); Versions.Clear(); CanExport = false; Refresh(); return; }
         Flow = FlowText();
         var priorKind = SelectedStep?.Kind;
         _selectingMedia = true;
@@ -330,10 +297,11 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         SelectedStep ??= Steps.LastOrDefault(s => _task.Stage(s.Kind).Version.Length > 0) ?? Steps.First();
         ResultTab = Steps.IndexOf(SelectedStep); SegmentationView = SelectedStep.Kind == TaskStage.Subtitles;
         _selectingMedia = false;
-        LoadStepModel(); RebuildStepOperations(); await LoadVersionsAsync(); Refresh();
+        RebuildStepOperations(); await LoadVersionsAsync();
     }
     private async Task LoadVersionsAsync()
     {
+        CanExport = false; _allCues = []; StepModelText = "";
         using var feedback = _owner.BeginFeedback("正在读取步骤版本…");
         var revision = ++_resultRevision; var task = _task; var projectId = _projectId; var kind = ResultStage;
         if (task is null || projectId is null) return;
@@ -344,10 +312,11 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         Versions.Clear(); foreach (var record in versions) Versions.Add(new(record, record.Version == task.Stage(kind).Version));
         Version = Versions.FirstOrDefault(v => v.Record.Version == selectedId) ?? Versions.FirstOrDefault();
         _loadingVersions = false;
-        await LoadVersionAsync(Version, revision); Refresh();
+        await LoadVersionAsync(Version, revision);
     }
     private async Task LoadVersionAsync(ResultVersion? selected, int? existingRevision = null)
     {
+        CanExport = false; _allCues = [];
         LoadingProgress.ReduceMotion = _owner.Settings.ReduceMotion;
         using var localFeedback = LoadingProgress.Begin("正在读取步骤结果…");
         using var feedback = _owner.BeginFeedback("正在读取步骤结果…");
@@ -361,9 +330,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
             {
                 var stage = selected.Record;
                 var settings = ConfigurationStore.ReadSnapshot(stage.Settings);
-                settingsText = settings is null ? "" : DescribeSettings(settings) + (kind == TaskStage.Translation || kind == TaskStage.Subtitles && settings.GetPipeline().Method != SegmentationMethod.Program ? " · " + settings.ModelName() : "");
-                if (kind == TaskStage.Asr && settings is not null) settingsText += settings.SpeechProvider == SpeechProvider.CrispASR
-                    ? " · CrispASR · " + Cuelify.Infrastructure.Speech.CrispAsrModels.Get(settings.CrispModelId).Name : " · ElevenLabs · " + settings.AsrModel;
+                if (settings is not null) settingsText = DescribeModel(kind, settings, true);
                 error = stage.Error;
                 if (kind == TaskStage.Asr) failures.AddRange(stage.FailedUnits.Select(id => new FailedUnitRow(int.TryParse(id, out var index) ? $"分片 {index + 1}" : id, stage.UnitErrors.GetValueOrDefault(id, "识别失败，请重试。"))));
                 if (stage.ResultPath.Length > 0)
@@ -376,7 +343,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
                 else if (kind == TaskStage.Chunking)
                 {
                     var data = await StageResultReader.ReadAsync<ChunkingResult>(_store, projectId, task, stage);
-                    if (data is not null) chunks.AddRange(data.Files.Select(f => new ChunkRow(f, "已完成")));
+                    if (data is not null) chunks.AddRange(_store.ResolveChunks(projectId, data).Files.Select(f => new ChunkRow(f, "已完成")));
                 }
                 else
                 {
@@ -389,8 +356,6 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
                 }
                 }
                 error = stage.Error;
-                if (stage.State != ProcessingState.Completed && StageExecutionPolicy.IsRetired(kind, stage))
-                    error = StageExecutionPolicy.LegacySegmentationMessage;
             }
         }
         catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException) { error = UserErrorMessages.FromException(e); }
@@ -399,13 +364,18 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         Words.Clear(); foreach (var word in words) Words.Add(word);
         Chunks.Clear(); foreach (var chunk in chunks) Chunks.Add(chunk);
         FailedUnits.Clear(); foreach (var failure in failures) FailedUnits.Add(failure);
-        _allCues = cues; FilterCues();
-        ResultSettings = settingsText; ResultError = error; IsOldVersion = selected is { Current: false } || selected?.Record.NeedsUpdate == true;
-        CanExport = complete; Refresh();
+        StepModelText = settingsText;
+        if (selected is null) RefreshProjectModel();
+        ResultError = error;
+        IsOldVersion = selected is { Current: false } || selected?.Record.NeedsUpdate == true;
+        CanExport = complete;
+        _allCues = cues;
+        RebuildStepOperations();
+        FilterCues();
     }
     private void FilterCues()
     {
-        _previewRows.Set(_allCues.Where(c => !FailedOnly || c.IsFailed).ToArray());
+        _previewRows.Set(ShowTranslation && FailedOnly ? _allCues.Where(c => c.IsFailed).ToArray() : _allCues);
         Refresh();
     }
     public void ApplyProgress(MediaTaskItem item, ProjectTaskProgress progress)
@@ -432,21 +402,28 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         _activeWork = null; _progressMediaId = null; Refresh();
     }
     private void CaptureTarget()
-    { _dialogProject = _owner.SelectedProject; _dialogMedia = _owner.SelectedMedia; DialogError = ""; }
+    { _dialogProject = _owner.SelectedProject; DialogError = ""; }
     private void OpenName(bool rename)
     { CaptureTarget(); if (_owner.IsBusy) return; NameDraft = rename ? _dialogProject?.Name ?? "" : ""; DialogTitle = rename ? "重命名项目" : "新建项目"; DialogKind = rename ? "rename" : "new"; }
     private void OpenSettings()
     {
         CaptureTarget();
-        if (_owner.IsBusy || _dialogProject is null || _dialogMedia is null) return;
-        var current = _owner.MediaSettings(_dialogMedia);
-        Pipelines.Clear(); foreach (var pipeline in current.AllPipelines.Concat(_owner.SavedWorkspaceSettings.AllPipelines).DistinctBy(p => p.Id)) Pipelines.Add(pipeline);
-        PipelineDraft = Pipelines.FirstOrDefault(p => p.Id == current.GetPipeline().Id);
+        if (_owner.IsBusy || _dialogProject is null) return;
+        var current = _owner.ProjectSettings(_dialogProject);
+        Pipelines.Clear(); foreach (var pipeline in current.AllPipelines) Pipelines.Add(pipeline);
+        PipelineDraft = Pipelines.FirstOrDefault(p => p.Id == (current.TaskPipelineId ?? current.DefaultPipelineId));
+        SpeechProviderIndex = (int)current.SpeechProvider; SpeechModel = current.AsrModel;
+        SelectedCrispModel = Cuelify.Infrastructure.Speech.CrispAsrModels.Get(current.CrispModelId);
+        ProjectModels.Clear(); ProjectModels.Add(new(null, "使用管线默认模型"));
+        foreach (var profile in current.Models.Values) ProjectModels.Add(new(profile.Id, profile.Name));
+        ProjectModelChoice Choice(TaskStage kind) =>
+            ProjectModels.FirstOrDefault(m => m.Id == current.ExecutionModels.GetValueOrDefault(kind)) ?? ProjectModels[0];
+        SegmentationDraft = Choice(TaskStage.Subtitles); TranslationDraft = Choice(TaskStage.Translation);
         SourceDraft = current.SourceLanguage; TargetDraft = current.TargetLanguage;
-        DialogTitle = "媒体处理设置"; DialogKind = "settings"; DialogText = "";
+        DialogTitle = "项目处理设置"; DialogKind = "settings"; DialogText = "应用于项目内全部媒体。已有版本继续使用原设置。";
     }
     private void OpenBatch(bool resume)
-    { CaptureTarget(); if (_owner.IsBusy || _dialogProject is null) return; ResumeBatch = resume; BatchFailedOnly = resume && _dialogProject.Batch?.FailedOnly == true; KeepResumeSettings = true; DialogTitle = resume ? "继续批量处理" : "批量处理"; DialogKind = "batch"; RebuildBatch(); }
+    { CaptureTarget(); if (_owner.IsBusy || _dialogProject is null) return; ResumeBatch = resume; BatchFailedOnly = resume && _dialogProject.Batch?.FailedOnly == true; KeepResumeSettings = true; DialogTitle = resume ? "继续批量处理" : "开始处理"; DialogKind = "batch"; RebuildBatch(); }
     private void RebuildBatch()
     {
         if (_dialogProject is null) return;
@@ -454,8 +431,7 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
         DialogText = "按列表顺序处理。音频上传与云端翻译可能产生费用。";
         Refresh();
     }
-    private void CloseDialog()
-    { DialogKind = ""; }
+    private void CloseDialog() => DialogKind = "";
     private async Task SubmitDialogAsync()
     {
         if (_owner.IsBusy || _dialogProject is null && DialogKind != "new") return;
@@ -466,11 +442,16 @@ public partial class ProjectWorkspaceViewModel : ObservableObject
             else if (SettingsDialog)
             {
                 if (PipelineDraft is null) return;
-                var settings = _owner.MediaSettings(_dialogMedia!);
-                settings.PipelineLibrary = Pipelines.Where(p => !SubtitlePipelinePresets.IsBuiltIn(p.Id)).ToDictionary(p => p.Id);
+                var settings = _owner.ProjectSettings(_dialogProject!);
                 settings.SourceLanguage = SourceDraft; settings.SourceCode = Cuelify.Infrastructure.Speech.SpeechLanguages.AsrCode(Cuelify.Infrastructure.Speech.SpeechLanguages.Resolve(SourceDraft), settings.SourceCode);
                 settings.TargetLanguage = TargetDraft.Trim(); settings.TaskPipelineId = PipelineDraft.Id;
-                await _owner.SaveMediaSettingsAsync(_dialogProject!, _dialogMedia!, settings);
+                settings.SpeechProvider = (SpeechProvider)SpeechProviderIndex;
+                settings.CrispModelId = SelectedCrispModel.Id;
+                settings.AsrModel = SpeechModel;
+                settings.ExecutionModels.Clear();
+                if (DraftNeedsSegmentation && SegmentationDraft?.Id is { } segmentation) settings.ExecutionModels[TaskStage.Subtitles] = segmentation;
+                if (TranslationDraft?.Id is { } translation) settings.ExecutionModels[TaskStage.Translation] = translation;
+                await _owner.SaveProjectSettingsAsync(_dialogProject!, settings);
                 CloseDialog();
             }
             else if (BatchDialog)

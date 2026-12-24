@@ -41,7 +41,7 @@ public sealed class ProjectStoreTests
         await store.SaveAsync(project); var path = Path.Combine(store.ProjectDirectory(project.Id), "project.json");
         await File.WriteAllTextAsync(path, "{broken"); Assert.Empty(await store.ListAsync()); Assert.Single(store.Notices);
         Assert.Equal("{broken", await File.ReadAllTextAsync(path));
-        await AtomicFile.WriteJsonAsync(path, new { SchemaVersion = 99, project.Id, project.Name }, CancellationToken.None);
+        await AtomicFile.WriteJsonAsync(path, System.Text.Json.JsonSerializer.SerializeToElement(new { SchemaVersion = 99, project.Id, project.Name }), CancellationToken.None);
         Assert.Empty(await store.ListAsync()); Assert.Single(store.Notices);
         Assert.Contains("99", await File.ReadAllTextAsync(path));
     }

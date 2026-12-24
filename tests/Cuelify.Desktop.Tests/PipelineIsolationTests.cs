@@ -54,24 +54,18 @@ public sealed class PipelineIsolationTests
     }
 
     [Fact]
-    public async Task SchemaFourMigrationArchivesJointPromptAndPreservesModelsAndStepDefaults()
+    public async Task OldSettingsStayUntouchedWhenNewSettingsAreSaved()
     {
-        using var fixture = new Fixture(); var settings = fixture.Store.CreateDefaults();
-        var custom = SubtitlePipelinePresets.TwoStage with { Id = "old-joint", Name = "旧自定义" };
-        settings.SavePipeline(custom);
-        var node = JsonSerializer.SerializeToNode(settings)!.AsObject();
-        node["SchemaVersion"] = 4; node["DefaultPipelineId"] = "old-joint";
-        node["PipelineLibrary"]![custom.Id]!["Mode"] = 1; node["PipelineLibrary"]![custom.Id]!.AsObject().Remove("Method");
-        node["PipelineLibrary"]![custom.Id]!["Segmentation"]!["UserTemplate"] = "旧联合：同时分句并翻译";
-        var path = Path.Combine(fixture.Root, "settings.json"); await File.WriteAllTextAsync(path, node.ToJsonString());
-        var loaded = (await fixture.Store.LoadAsync())!;
-        Assert.Equal(AppSettings.CurrentSchemaVersion, loaded.SchemaVersion); Assert.Equal(custom.Id, loaded.DefaultPipelineId);
-        Assert.Equal(SegmentationMethod.Model, loaded.GetPipeline().Method);
-        Assert.Equal(SubtitlePipelinePresets.TwoStage.Segmentation, loaded.GetPipeline().Segmentation);
-        Assert.Contains("旧联合", loaded.ArchivedPipelines[custom.Id].GetProperty("Segmentation").GetProperty("UserTemplate").GetString());
-        Assert.Equal(settings.Models.Keys.Order(), loaded.Models.Keys.Order());
-        Assert.NotEmpty(Directory.GetFiles(fixture.Root, "settings.schema4-*.backup"));
-        Assert.Equal(loaded.ArchivedPipelines.Keys, (await fixture.Store.LoadAsync())!.ArchivedPipelines.Keys);
+        using var fixture = new Fixture();
+        var path = Path.Combine(fixture.Root, "settings.json");
+        const string old = """{"SchemaVersion":4}""";
+        await File.WriteAllTextAsync(path, old);
+        var settings = await fixture.Store.LoadAsync();
+        Assert.Equal("scribe_v3", settings!.AsrModel);
+        settings.TargetLanguage = "法语";
+        await fixture.Store.SaveAsync(settings, []);
+        Assert.Equal(old, await File.ReadAllTextAsync(path));
+        Assert.Equal("法语", (await new ConfigurationStore(fixture.Root).LoadAsync())!.TargetLanguage);
     }
 
     [Fact]

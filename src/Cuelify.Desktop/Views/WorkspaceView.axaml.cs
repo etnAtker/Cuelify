@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Threading;
 using Cuelify.Desktop.ViewModels;
 
 namespace Cuelify.Desktop.Views;
@@ -10,6 +9,9 @@ public partial class WorkspaceView : UserControl
     public WorkspaceView()
     {
         InitializeComponent();
+        // 小窗口先保证右侧操作区可用，放大后恢复用户保存的宽度。
+        MediaColumns.SizeChanged += (_, args) =>
+            MediaColumns.ColumnDefinitions[0].MaxWidth = Math.Clamp(args.NewSize.Width - 560, 160, 360);
         AttachedToVisualTree += (_, _) => RestoreWidth();
         DataContextChanged += (_, _) => RestoreWidth();
         this.FindControl<GridSplitter>("MediaSplitter")!.AddHandler(Thumb.DragCompletedEvent, (_, _) =>

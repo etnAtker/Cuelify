@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Cuelify.Core.Media;
 using Cuelify.Core.Projects;
 using Cuelify.Core.Speech;
@@ -16,6 +17,7 @@ namespace Cuelify.Desktop.Services;
 public interface IDesktopJobService : IAsyncDisposable
 {
     string EngineDiagnostic => "";
+    void ValidateAssets(TaskStage kind, AppSettings settings, string inputPath);
     Task<MediaInfo> ProbeAsync(string input, AppSettings settings, CancellationToken token);
     Task<ChunkingResult> PrepareChunksAsync(string input, AppSettings settings, string directory, bool restart, IProgress<TranscriptionProgress> progress, CancellationToken token);
     Task<TranscriptionResult> RecognizeChunksAsync(ChunkingResult prepared, AppSettings settings, string key, string directory, bool reuseShared,
@@ -24,10 +26,6 @@ public interface IDesktopJobService : IAsyncDisposable
         IReadOnlySet<string>? retryBlocks, IProgress<TranslationProgress> progress, CancellationToken token);
     Task<TranslationResult> TranslateStageAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, string key, string directory, bool reuseShared,
         IReadOnlySet<string>? selectedIds, IProgress<TranslationProgress> progress, CancellationToken token);
-    Task<TranscriptionResult> TranscribeAsync(string input, AppSettings settings, string key, IProgress<TranscriptionProgress> progress, CancellationToken token);
-    Task<TranslationResult> TranslateAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, string key, IReadOnlySet<string>? force, IProgress<TranslationProgress> progress, CancellationToken token);
-    Task<SubtitlePipelineResult> GenerateCuesAsync(TranscriptionResult source, AppSettings settings, string key,
-        IProgress<TranslationProgress> progress, CancellationToken token);
     Task<string> TestEngineAsync(AppSettings settings, string key, CancellationToken token, IProgress<LocalPreparationProgress>? progress = null);
     Task ValidateLocalAsync(AppSettings settings, CancellationToken token, IProgress<LocalPreparationProgress>? progress = null);
     string Preview(IReadOnlyList<SubtitleCue> cues, AppSettings settings);
@@ -36,15 +34,33 @@ public interface IDesktopJobService : IAsyncDisposable
     ValueTask ReleaseEmbeddedModelAsync() => ValueTask.CompletedTask;
 }
 
-public sealed class DesktopJobService(string? root = null) : IDesktopJobService
+public sealed class DesktopJobService : IDesktopJobService
 {
     public string EngineDiagnostic { get; private set; } = "";
-    private readonly string _root = root ?? new ConfigurationStore().Root;
     private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private LocalTranslationEngine? _local;
     private LlamaServerBinary? _localBinary;
     private string? _localIdentity;
     private CrispAsrClient? _speech;
+    public void ValidateAssets(TaskStage kind, AppSettings settings, string inputPath)
+    {
+        if (kind == TaskStage.Chunking)
+        {
+            if (!File.Exists(inputPath)) throw new FileNotFoundException("请先重新定位源文件。", inputPath);
+            if (!File.Exists(settings.VadPath)) throw new FileNotFoundException("找不到 VAD 模型。", settings.VadPath);
+        }
+        if (kind == TaskStage.Asr)
+        {
+            if (settings.SpeechProvider == SpeechProvider.CrispASR) settings.CrispOptions().Validate();
+            else AsrOptions(settings).Validate();
+        }
+        if (StageExecutionPolicy.NeedsModel(kind, settings) && settings.Provider == TranslationProvider.Local)
+        {
+            if (!File.Exists(settings.ModelPath)) throw new FileNotFoundException("请先下载或选择翻译模型。", settings.ModelPath);
+            if (!File.Exists(settings.LlamaServerPath)) throw new FileNotFoundException("请先下载或选择本地翻译运行程序。", settings.LlamaServerPath);
+        }
+    }
+
     private IAudioProcessor Audio(AppSettings settings) => new FfmpegAudioProcessor(new ProcessCommandRunner(), settings.FfmpegPath, settings.FfprobePath);
     public Task<MediaInfo> ProbeAsync(string input, AppSettings settings, CancellationToken token) => Audio(settings).ProbeAsync(input, token);
 
@@ -56,32 +72,39 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
         Concurrency = settings.SpeechProvider == SpeechProvider.CrispASR ? 1 : settings.AsrConcurrency, MaximumAttempts = settings.MaximumAttempts
     };
     private static ChunkPlannerOptions ChunkOptions(AppSettings settings) => settings.RecognitionChunks();
+    // 同一媒体的各个版本共享音频准备和识别缓存，删除媒体即可一起清理。
+    private static string AudioCache(string directory)
+    {
+        var media = new DirectoryInfo(directory).Parent?.Parent;
+        return Path.Combine(media?.Parent?.Name == "Media" ? media.FullName : directory, "Cache");
+    }
+
     private (TranscriptionPipeline Pipeline, IAsyncDisposable? Session) RecognitionPipeline(AppSettings settings, string key, string directory, IVoiceActivityDetector? vad = null, string signature = "prepared-chunks")
     {
         if (settings.SpeechProvider == SpeechProvider.ElevenLabs)
         {
             var cloud = AsrOptions(settings);
-            return (new(Audio(settings), vad, new ElevenLabsAsrClient(_http, () => key, cloud), signature, cloud, Path.Combine(_root, "Jobs")), null);
+            return (new(Audio(settings), vad, new ElevenLabsAsrClient(_http, () => key, cloud), signature, cloud, AudioCache(directory)), null);
         }
         var options = settings.CrispOptions(); options.Validate();
         var client = _speech = new CrispAsrClient(options, Path.Combine(directory, "Raw"));
         return (new(Audio(settings), vad, client, signature,
             new Cuelify.Infrastructure.Speech.AsrOptions { ModelId = settings.CrispModelId, LanguageCode = options.LanguageCode,
-                ExecutionIdentity = client.ExecutionIdentity }, Path.Combine(_root, "Jobs"), options.Model.Backend == "qwen3" ? "crispasr-qwen" : "crispasr-parakeet"), client);
+                ExecutionIdentity = client.ExecutionIdentity }, AudioCache(directory), options.Model.Backend == "qwen3" ? "crispasr-qwen" : "crispasr-parakeet"), client);
     }
     private static async Task<(IVoiceActivityDetector Vad, string Signature)> CreateVadAsync(AppSettings settings, CancellationToken token)
     {
         var options = new SileroVadOptions { Threshold = (float)settings.VadThreshold,
             MinimumSpeech = TimeSpan.FromMilliseconds(settings.MinimumSpeechMs), MinimumSilence = TimeSpan.FromMilliseconds(settings.MinimumSilenceMs) };
         var hash = await AtomicFile.HashFileAsync(settings.VadPath, token);
-        var signature = AtomicFile.Hash(new { modelHash = hash, vadOptions = options, Version = "silero-16k-v1" });
+        var signature = AtomicFile.Hash(new VadSignature(hash, options, "silero-16k-v1"), DesktopJson.Default.VadSignature);
         return (new SileroVoiceActivityDetector(settings.VadPath, options), signature);
     }
     public Task<ChunkingResult> PrepareChunksAsync(string input, AppSettings settings, string directory, bool restart,
         IProgress<TranscriptionProgress> progress, CancellationToken token) => Task.Run(async () =>
     {
         var (vad, signature) = await CreateVadAsync(settings, token);
-        return await new ChunkingPipeline(Audio(settings), vad, signature, Path.Combine(_root, "Jobs"))
+        return await new ChunkingPipeline(Audio(settings), vad, signature, AudioCache(directory))
             .RunAsync(input, ChunkOptions(settings), directory, progress, token, restart);
     }, token);
     public Task<TranscriptionResult> RecognizeChunksAsync(ChunkingResult prepared, AppSettings settings, string key, string directory,
@@ -112,44 +135,21 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
         var engine = await EngineAsync(settings, key, token);
         var audit = new GenerationAuditTrail(directory, settings.ModelName(), [key],
             notice => progress.Report(new("AuditWarning", []) { AuditWarning = notice }));
-        var generated = await new SubtitlePipelineOrchestrator(engine, directory, reuseShared ? Path.Combine(_root, "Pipelines") : null, audit)
+        var generated = await new SubtitlePipelineOrchestrator(engine, directory, null, audit)
             .GenerateAsync(source.Words, source.Duration, settings.GetPipeline(), settings.SegmentationSettings(), progress, token, retryBlocks);
         generated.ValidateSource(source.Words.Count); return generated;
     }, token);
     public Task<TranslationResult> TranslateStageAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, string key, string directory,
         bool reuseShared, IReadOnlySet<string>? selectedIds, IProgress<TranslationProgress> progress, CancellationToken token) =>
-        TranslateCoreAsync(cues, settings, key, directory, reuseShared ? Path.Combine(_root, "Translations") : null, selectedIds, cues, progress, token);
-
-    public Task<TranscriptionResult> TranscribeAsync(string input, AppSettings settings, string key, IProgress<TranscriptionProgress> progress, CancellationToken token) => Task.Run(async () =>
-    {
-        var (vad, signature) = await CreateVadAsync(settings, token);
-        var options = RecognitionOptions(settings) with { Chunks = ChunkOptions(settings) };
-        if (settings.SpeechProvider == SpeechProvider.CrispASR) await ReleaseEmbeddedModelAsync();
-        var (pipeline, session) = RecognitionPipeline(settings, key, Path.Combine(_root, "Working", "CrispASR"), vad, signature);
-        await using var runtime = session;
-        var temporary = Path.Combine(_root, "Working", Guid.NewGuid().ToString("N") + ".srt");
-        try { return await pipeline.RunAsync(input, temporary, options, progress: progress, cancellationToken: token); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
-    }, token);
-
-    public Task<TranslationResult> TranslateAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, string key, IReadOnlySet<string>? force, IProgress<TranslationProgress> progress, CancellationToken token) =>
-        TranslateCoreAsync(cues, settings, key, Path.Combine(_root, "Translations"), null, force, force is not null ? cues : null, progress, token);
-
-    private Task<TranslationResult> TranslateCoreAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, string key, string directory,
-        string? fallback, IReadOnlySet<string>? selectedIds, IReadOnlyList<SubtitleCue>? previousCues,
-        IProgress<TranslationProgress> progress, CancellationToken token) => Task.Run(async () =>
+        Task.Run(async () =>
     {
         var engine = await EngineAsync(settings, key, token);
         var audit = new GenerationAuditTrail(directory, settings.ModelName(), [key],
             notice => progress.Report(new("AuditWarning", []) { AuditWarning = notice }));
-        var result = await new TranslationOrchestrator(engine, directory, fallback, audit)
-            .TranslateAsync(cues, settings.GetProfile(), settings.TranslationSettings(), selectedIds, progress, token, previousCues);
+        var result = await new TranslationOrchestrator(engine, directory, null, audit)
+            .TranslateAsync(cues, settings.GetProfile(), settings.TranslationSettings(), selectedIds, progress, token, cues);
         return result;
     }, token);
-
-    public Task<SubtitlePipelineResult> GenerateCuesAsync(TranscriptionResult source, AppSettings settings, string key,
-        IProgress<TranslationProgress> progress, CancellationToken token) =>
-        GenerateStageAsync(source, settings, key, Path.Combine(_root, "Pipelines"), true, null, progress, token);
 
     private async Task<ITranslationEngine> EngineAsync(AppSettings settings, string key, CancellationToken token, IProgress<LocalPreparationProgress>? progress = null)
     {
@@ -161,7 +161,7 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
         var options = settings.LocalOptions();
         options = options with { FileVersion = ModelFileVersion.Read(options.ModelPath) };
         var runtimeIdentity = LlamaServerBinary.FileVersionIdentity(options.ServerPath);
-        var identity = AtomicFile.Hash(new { options, Runtime = runtimeIdentity });
+        var identity = AtomicFile.Hash(new LocalSessionKey(options, runtimeIdentity), DesktopJson.Default.LocalSessionKey);
         if (_localIdentity == identity && _local is not null && await _local.IsReadyAsync(token)) return _local;
         if (_local is not null) await _local.DisposeAsync();
         _local = null; _localIdentity = null; _localBinary = null;
@@ -199,9 +199,10 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
     {
         var batch = TranslationOrchestrator.Plan(cues, settings.TranslationSettings()).FirstOrDefault() ?? [];
         var request = new PromptBuilder().Build(settings.GetProfile(), settings.TranslationSettings(), batch, [], cues.Skip(batch.Count).ToArray());
-        var value = settings.Provider == TranslationProvider.Local ? (object)request.Messages
-            : CloudRequestBuilder.Build(settings.CloudOptions(), request, settings.Provider == TranslationProvider.DeepSeek ? settings.ThinkingOptions() : null);
-        return JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        if (settings.Provider == TranslationProvider.Local)
+            return JsonSerializer.Serialize(request.Messages, DesktopJson.Preview.IReadOnlyListPromptMessage);
+        var body = CloudRequestBuilder.Build(settings.CloudOptions(), request, settings.Provider == TranslationProvider.DeepSeek ? settings.ThinkingOptions() : null);
+        return JsonSerializer.Serialize(body, DesktopJson.Preview.JsonObject);
     }
     public async Task<string> PreviewAsync(IReadOnlyList<SubtitleCue> cues, AppSettings settings, CancellationToken token)
     {
@@ -219,16 +220,15 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
                 try { prepared = await engine.PrepareAsync(request, token); break; }
                 catch (PromptCapacityException) when (source.Count > 1) { source = source.Take(source.Count / 2).ToArray(); }
             }
-            return JsonSerializer.Serialize(new { Prompt = prepared, StageParameters = request.Parameters,
-                ModelDefaults = EmbeddedModelCatalog.Get(settings.LocalModelId).DefaultParameters,
-                MaximumTokens = request.Parameters.MaximumTokens ?? settings.LocalMaximumTokens },
-                new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            return JsonSerializer.Serialize(new LocalPreview(prepared, request.Parameters,
+                EmbeddedModelCatalog.Get(settings.LocalModelId).DefaultParameters,
+                request.Parameters.MaximumTokens ?? settings.LocalMaximumTokens), DesktopJson.Preview.LocalPreview);
         }, token);
     }
     public async Task<string> PreviewPipelineAsync(TranscriptionResult source, IReadOnlyList<SubtitleCue> cues, AppSettings settings, CancellationToken token)
     {
         var profile = settings.GetPipeline();
-        var previews = new List<object>();
+        var previews = new List<JsonObject>();
         if (profile.Method != SegmentationMethod.Program && source.Words.Count > 0)
         {
             var block = PipelinePromptBuilder.Plan(source.Words, profile)[0];
@@ -238,9 +238,10 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
                 var request = PipelinePromptBuilder.Build(source.Words, block, profile, settings.SegmentationSettings());
                 try
                 {
-                    var value = engine is LocalTranslationEngine local ? (object)new { Prompt = await local.PrepareAsync(request, token), request.Parameters, request.OutputContract } :
+                    var value = engine is LocalTranslationEngine local ? JsonSerializer.SerializeToNode(
+                        new SegmentationPreview(await local.PrepareAsync(request, token), request.Parameters, request.OutputContract), DesktopJson.Preview.SegmentationPreview) :
                         CloudRequestBuilder.Build(settings.CloudOptions(), request, settings.Provider == TranslationProvider.DeepSeek ? settings.ThinkingOptions() : null);
-                    previews.Add(new { Stage = "分句", Request = value });
+                    previews.Add(new JsonObject { ["Stage"] = "分句", ["Request"] = value });
                     break;
                 }
                 catch (PromptCapacityException) when (block.Boundaries.Count > 1)
@@ -250,8 +251,8 @@ public sealed class DesktopJobService(string? root = null) : IDesktopJobService
                 }
             }
         }
-        previews.Add(new { Stage = "翻译", Request = await PreviewAsync(cues, settings, token) });
-        return JsonSerializer.Serialize(previews, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        previews.Add(new JsonObject { ["Stage"] = "翻译", ["Request"] = await PreviewAsync(cues, settings, token) });
+        return JsonSerializer.Serialize(previews, DesktopJson.Preview.ListJsonObject);
     }
     public Task ValidateLocalAsync(AppSettings settings, CancellationToken token, IProgress<LocalPreparationProgress>? progress = null) => Task.Run(async () =>
     {

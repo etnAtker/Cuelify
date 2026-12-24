@@ -83,9 +83,9 @@ public sealed class ProjectWorkflowTests
         var task = model.SelectedMedia!.Document; var timeline = model.Rows.Select(r => (r.Id, r.Cue.Start, r.Cue.End)).ToArray();
         fixture.Jobs.Partial = false; await model.RunStageCommand.ExecuteAsync("Translation:RetryFailed");
         Assert.Equal(new[] { "cue-2" }, fixture.Jobs.Forced!.ToArray()); Assert.True(model.CanExport);
-        var old = task.Translation.ResultPath;
+        var old = task.Translation.Version;
         await model.RunStageCommand.ExecuteAsync("Translation:Restart");
-        Assert.Equal(old, task.Translation.PreviousResultPath); Assert.NotEqual(old, task.Translation.ResultPath);
+        Assert.Equal(old, task.Translation.PreviousVersionId); Assert.NotEqual(old, task.Translation.Version);
         Assert.Equal(timeline, model.Rows.Select(r => (r.Id, r.Cue.Start, r.Cue.End)).ToArray());
         Assert.Equal(1, fixture.Jobs.Generations); Assert.Equal(1, fixture.Jobs.Transcriptions);
     }
@@ -199,7 +199,7 @@ public sealed class ProjectWorkflowTests
             AvaloniaHeadlessPlatform.ForceRenderTimerTick(2); using var frame = window.CaptureRenderedFrame(); Assert.NotNull(frame);
             var artifacts = Environment.GetEnvironmentVariable("CUELIFY_UI_ARTIFACTS");
             if (!string.IsNullOrWhiteSpace(artifacts)) { Directory.CreateDirectory(artifacts); frame!.Save(Path.Combine(artifacts, $"project-{width}-{theme}.png")); }
-            Assert.True(workspace.FindControl<Button>("MediaSettingsButton")!.IsEffectivelyVisible);
+            Assert.True(workspace.FindControl<Button>("ProjectSettingsButton")!.IsEffectivelyVisible);
 
         }
         finally { window.Close(); }

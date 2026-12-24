@@ -33,42 +33,6 @@ public sealed class StepVersionTests
         Assert.Contains("模型", model.SettingsError);
     }
 
-    [AvaloniaFact]
-    public async Task ArchivedJointResultsArePreservedWithoutWorkspaceEntry()
-    {
-        using var fixture = new Fixture();
-        string oldVersion;
-        await using (var initial = fixture.Model())
-        {
-            await Import(fixture, initial); await All(initial);
-            var task = initial.SelectedMedia!.Document; var project = initial.SelectedProject!;
-            var legacy = System.Text.Json.Nodes.JsonNode.Parse(task.Options!.Value.GetRawText())!;
-            legacy["SchemaVersion"] = 4; legacy["TaskPipelineId"] = "pipeline-joint";
-            task.Options = JsonSerializer.SerializeToElement(legacy); task.SchemaVersion = 2;
-            task.Translation.Settings = task.Options; task.Translation.UpstreamStage = TaskStage.Asr;
-            task.Translation.UpstreamVersionId = task.Asr.Version; task.Translation.InputResultPath = task.Asr.ResultPath;
-            oldVersion = task.Translation.Version;
-            var store = new ProjectStore(fixture.Root);
-            await AtomicFile.WriteJsonAsync(Path.Combine(store.StageDirectory(project.Id, task.Id, TaskStage.Translation, oldVersion), "stage.json"), task.Translation, default);
-            await store.SaveTaskAsync(project.Id, task);
-        }
-        await using var model = fixture.Model(); await model.InitializeCommand.ExecuteAsync(null);
-        await Tab(model, TaskStage.Translation);
-        Assert.Empty(model.Workspace.Versions);
-        Assert.False(model.Workspace.CanExport); Assert.False(model.Workspace.CanSetCurrent);
-        Assert.Equal(4, model.Workspace.Steps.Count); Assert.Empty(model.SelectedMedia!.Document.Translation.Version);
-        var storeAfter = new ProjectStore(fixture.Root);
-        Assert.Contains(await storeAfter.VersionsAsync(model.SelectedProject!.Id, model.SelectedMedia.Document, TaskStage.Translation),
-            record => record.Version == oldVersion && record.Archived && File.Exists(storeAfter.ResolveResult(model.SelectedProject.Id, model.SelectedMedia.Document.Id, record.ResultPath)));
-        var window = new MainWindow { DataContext = model }; window.Show();
-        try
-        {
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), button => button.Content is string content && content.Contains("旧联合"));
-        }
-        finally { window.Close(); }
-    }
-
     private static async Task Import(Fixture fixture, MainWindowViewModel model)
     {
         await model.InitializeCommand.ExecuteAsync(null);
@@ -142,14 +106,15 @@ public sealed class StepVersionTests
         await Run(model, "Chunking:Complete"); await Run(model, "Asr:Complete"); await Run(model, "Subtitles:Complete"); await Run(model, "Translation:Complete");
         var task = model.SelectedMedia!.Document; var version = task.Translation.Version;
         var saved = task.Translation.Settings!.Value.Deserialize<AppSettings>()!;
-        model.Workspace.StepModel = model.Workspace.Models.First(m => m.Settings.Provider == TranslationProvider.Local);
-        await model.Workspace.SaveStepModelCommand.ExecuteAsync(null);
-        Assert.Single(task.ModelOverrides); Assert.True(task.ModelOverrides.ContainsKey(TaskStage.Translation));
+        await WorkspaceTestActions.SetProjectModelAsync(model, TaskStage.Translation, model.PipelineModels.First(m => m.Settings.Provider == TranslationProvider.Local).Settings.ModelKey());
+        Assert.Single(model.SelectedProject!.ModelOverrides); Assert.True(model.SelectedProject!.ModelOverrides.ContainsKey(TaskStage.Translation));
+        Assert.Equal($"此版本 · {saved.ModelName()}", model.Workspace.StepModelText);
         fixture.Jobs.Partial = false; await Run(model, "Translation:RetryFailed");
         Assert.Equal(version, task.Translation.Version); Assert.Equal(saved.ModelKey(), fixture.Jobs.LastSettings!.ModelKey());
         Assert.Equal(new[] { "cue-2" }, fixture.Jobs.Forced);
         await Run(model, "Translation:Retranslate");
         Assert.Equal(TranslationProvider.Local, fixture.Jobs.LastSettings!.Provider);
+        Assert.Equal($"此版本 · {fixture.Jobs.LastSettings.ModelName()}", model.Workspace.StepModelText);
         Assert.Equal(version, task.Translation.BaseResultVersionId); Assert.Equal(StageOperation.Retranslate, task.Translation.Operation);
         Assert.Equal(saved.ModelKey(), task.Subtitles.Settings!.Value.Deserialize<AppSettings>()!.ModelKey());
     }
@@ -171,13 +136,12 @@ public sealed class StepVersionTests
     }
 
     [AvaloniaFact]
-    public async Task LocalPreparationFailureIsPersistedAsAnIndependentStepVersion()
+    public async Task LocalGenerationPreparationFailureIsPersistedAsAnIndependentStepVersion()
     {
         using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model);
         await Pipeline(model, SubtitlePipelinePresets.TwoStage);
         await Run(model, "Chunking:Complete"); await Run(model, "Asr:Complete"); await Tab(model, TaskStage.Subtitles);
-        model.Workspace.StepModel = model.Workspace.Models.First(m => m.Settings.Provider == TranslationProvider.Local);
-        await model.Workspace.SaveStepModelCommand.ExecuteAsync(null);
+        await WorkspaceTestActions.SetProjectModelAsync(model, TaskStage.Subtitles, model.PipelineModels.First(m => m.Settings.Provider == TranslationProvider.Local).Settings.ModelKey());
         fixture.Jobs.PreparationFailure = new InvalidOperationException("模型准备失败");
         await Run(model, "Subtitles:Complete");
         var task = model.SelectedMedia!.Document;
@@ -198,7 +162,7 @@ public sealed class StepVersionTests
         task.Translation.ResultUnavailable = true;
         var executor = new ProjectTaskService(fixture.Jobs, store, () => "fake-eleven", _ => "fake-translation");
         await Assert.ThrowsAsync<ArgumentException>(() => executor.RunStageAsync(model.SelectedProject, task, TaskStage.Translation,
-            ProcessingMode.Complete, task.Options!.Value.Deserialize<AppSettings>()!, new Progress<ProjectTaskProgress>(), CancellationToken.None));
+            ProcessingMode.Complete, ConfigurationStore.ForProject(model.SelectedProject!, model.Settings), new Progress<ProjectTaskProgress>(), CancellationToken.None));
         Assert.Equal(previous, task.Translation.Version); Assert.Equal(ProcessingState.Completed, task.Translation.State);
         await Run(model, "Translation:Restart"); Assert.NotEqual(previous, task.Translation.Version); Assert.True(task.Translation.IsReady);
     }
@@ -231,7 +195,7 @@ public sealed class StepVersionTests
         var restored = await store.ReadTaskAsync(project.Id, task.Id); Assert.True(restored.Subtitles.HasPendingWork);
         var executor = new ProjectTaskService(fixture.Jobs, store, () => "fake-eleven", _ => "fake-translation");
         await Assert.ThrowsAsync<ArgumentException>(() => executor.RunStageAsync(project, restored, TaskStage.Subtitles, ProcessingMode.RetryFailed,
-            task.Options!.Value.Deserialize<AppSettings>()!, new Progress<ProjectTaskProgress>(), CancellationToken.None));
+            ConfigurationStore.ForProject(model.SelectedProject!, model.Settings), new Progress<ProjectTaskProgress>(), CancellationToken.None));
         record.UnitStates["block-next"] = ProcessingState.Completed;
         await Tab(model, TaskStage.Asr); await Tab(model, TaskStage.Subtitles);
         Assert.Contains(model.Workspace.StepOperations, c => c.Operation == "Subtitles:RetryFailed");
@@ -260,14 +224,14 @@ public sealed class StepVersionTests
         using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model);
         await Pipeline(model, SubtitlePipelinePresets.TwoStage); await All(model);
         var task = model.SelectedMedia!.Document; var oldSettings = task.Subtitles.Settings!.Value.Deserialize<AppSettings>()!;
-        var local = model.Workspace.Models.First(m => m.Settings.Provider == TranslationProvider.Local).Settings.ModelKey();
+        var local = model.PipelineModels.First(m => m.Settings.Provider == TranslationProvider.Local).Settings.ModelKey();
         model.Settings.PipelineModelDefaults[SubtitlePipelinePresets.TwoStage.Id][TaskStage.Subtitles] = local;
         await model.SaveSettingsCommand.ExecuteAsync(null);
         await Run(model, "Subtitles:Restart");
         Assert.Equal(local, fixture.Jobs.GenerationSettings!.ModelKey());
         var versions = await new ProjectStore(fixture.Root).VersionsAsync(model.SelectedProject!.Id, task, TaskStage.Subtitles);
         Assert.Contains(versions, v => v.Settings!.Value.Deserialize<AppSettings>()!.ModelKey() == oldSettings.ModelKey());
-        Assert.Empty(task.ModelOverrides);
+        Assert.Empty(model.SelectedProject!.ModelOverrides);
     }
 
     [AvaloniaFact]

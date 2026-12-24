@@ -109,7 +109,8 @@ public sealed class CredentialWorkflowTests
         Assert.Equal("deepseek-secret", fixture.Jobs.TranslationCredential);
         model.ProviderIndex = 0; model.CueSelection.Clear(); model.CueSelection.Select(0); await model.RetryCueCommand.ExecuteAsync(null);
         Assert.Equal("deepseek-secret", fixture.Jobs.TranslationCredential);
-        model.Workspace.StepModel = new("兼容模型", ConfigurationStore.Snapshot(model.Settings)); await model.Workspace.SaveStepModelCommand.ExecuteAsync(null);
+        await model.SaveSettingsCommand.ExecuteAsync(null);
+        await WorkspaceTestActions.SetProjectModelAsync(model, Cuelify.Core.Projects.TaskStage.Translation, model.Settings.ModelKey());
         await WorkspaceTestActions.ExecuteAsync(model, "Translation:Retranslate");
         Assert.Equal("compatible-secret", fixture.Jobs.TranslationCredential);
     }

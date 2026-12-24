@@ -15,14 +15,15 @@ public enum SpeechProvider { ElevenLabs, CrispASR }
 // 此对象仅包含可持久化的非敏感设置；Key 单独通过主密码加密保存。
 public partial class AppSettings : ObservableObject
 {
-    [ObservableProperty] private string ffmpegPath = "ffmpeg.exe";
-    [ObservableProperty] private string ffprobePath = "ffprobe.exe";
-    [ObservableProperty] private string vadPath = Path.Combine(AppContext.BaseDirectory, "Assets", "silero_vad.onnx");
-    [ObservableProperty] private string asrModel = "scribe_v2";
-    [ObservableProperty] private SpeechProvider speechProvider;
-    [ObservableProperty] private string crispModelId = Cuelify.Infrastructure.Speech.CrispAsrModels.Default.Id;
-    [ObservableProperty] private string crispProgramPath = "";
-    [ObservableProperty] private string crispProgramVersion = "";
+    // 两个源生成器均需在编译前看到属性声明。原有生成属性排在普通属性之后。
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string FfmpegPath { get; set; } = "ffmpeg.exe";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string FfprobePath { get; set; } = "ffprobe.exe";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string VadPath { get; set; } = Path.Combine(AppContext.BaseDirectory, "Assets", "silero_vad.onnx");
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string AsrModel { get; set; } = "scribe_v3";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial SpeechProvider SpeechProvider { get; set; }
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string CrispModelId { get; set; } = Cuelify.Infrastructure.Speech.CrispAsrModels.Default.Id;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string CrispProgramPath { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string CrispProgramVersion { get; set; } = "";
     [JsonIgnore]
     public string CrispModelPath
     {
@@ -40,38 +41,38 @@ public partial class AppSettings : ObservableObject
         ModelFiles[id] = file;
         OnPropertyChanged(id == CrispAsrModels.Aligner.Id ? nameof(CrispAlignerPath) : nameof(CrispModelPath));
     }
-    [ObservableProperty] private int crispTimeoutSeconds = 600;
-    [ObservableProperty] private string sourceCode = "";
-    [ObservableProperty] private string sourceLanguage = "自动识别";
-    [ObservableProperty] private string targetLanguage = "中文";
-    [ObservableProperty] private string targetStyle = "";
-    [ObservableProperty] private TranslationProvider provider = TranslationProvider.DeepSeek;
-    [ObservableProperty] private string baseUrl = "https://api.deepseek.com";
-    [ObservableProperty] private string cloudModel = "deepseek-flash";
-    [ObservableProperty] private string temperature = "";
-    [ObservableProperty] private string topP = "";
-    [ObservableProperty] private string maximumTokens = "2048";
-    [ObservableProperty] private string frequencyPenalty = "";
-    [ObservableProperty] private string presencePenalty = "";
-    [ObservableProperty] private ReasoningCapability reasoningCapability;
-    [ObservableProperty] private string reasoningEffort = "";
-    [ObservableProperty] private string advancedJson = "";
-    [ObservableProperty] private bool thinkingEnabled;
-    [ObservableProperty] private string thinkingEffort = "low";
-    [ObservableProperty] private int timeoutSeconds = 120;
-    [ObservableProperty] private int translationConcurrency = 4;
-    [ObservableProperty] private int maximumAttempts = 3;
-    [ObservableProperty] private bool optimizeRetryRequests = true;
-    [ObservableProperty] private string modelPath = "";
-    [ObservableProperty] private string localModelId = "";
-    [ObservableProperty] private string modelSha256 = "";
-    [ObservableProperty] private string llamaServerPath = "";
-    [ObservableProperty] private string llamaServerVersion = "";
-    [ObservableProperty] private int localConcurrency = 2;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int CrispTimeoutSeconds { get; set; } = 600;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string SourceCode { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string SourceLanguage { get; set; } = "自动识别";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string TargetLanguage { get; set; } = "中文";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string TargetStyle { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial TranslationProvider Provider { get; set; } = TranslationProvider.DeepSeek;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string BaseUrl { get; set; } = "https://api.deepseek.com";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string CloudModel { get; set; } = "deepseek-flash";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string Temperature { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string TopP { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string MaximumTokens { get; set; } = "2048";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string FrequencyPenalty { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string PresencePenalty { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial ReasoningCapability ReasoningCapability { get; set; }
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string ReasoningEffort { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string AdvancedJson { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial bool ThinkingEnabled { get; set; }
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string ThinkingEffort { get; set; } = "low";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int TimeoutSeconds { get; set; } = 120;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int TranslationConcurrency { get; set; } = 4;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int MaximumAttempts { get; set; } = 3;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial bool OptimizeRetryRequests { get; set; } = true;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string ModelPath { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string LocalModelId { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string ModelSha256 { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string LlamaServerPath { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string LlamaServerVersion { get; set; } = "";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int LocalConcurrency { get; set; } = 2;
     public Dictionary<string, EmbeddedModelFile> ModelFiles { get; set; } = new(StringComparer.Ordinal);
-    [ObservableProperty] private int gpuLayers = 99;
-    [ObservableProperty] private int contextSize = 4096;
-    [ObservableProperty] private int localMaximumTokens = 256;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int GpuLayers { get; set; } = 99;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int ContextSize { get; set; } = 4096;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int LocalMaximumTokens { get; set; } = 256;
     public Dictionary<string, ChunkPlannerOptions> AsrChunkProfiles { get; set; } = new(StringComparer.Ordinal);
     [JsonIgnore]
     public string RecognitionModelKey => SpeechProvider == SpeechProvider.CrispASR ? CrispModelId : "elevenlabs:" + AsrModel;
@@ -93,11 +94,11 @@ public partial class AppSettings : ObservableObject
         get => CurrentChunks.SearchRadius.TotalSeconds;
         set { AsrChunkProfiles[RecognitionModelKey] = CurrentChunks with { SearchRadius = TimeSpan.FromSeconds(value) }; OnPropertyChanged(); }
     }
-    [ObservableProperty] private bool alwaysChunk;
-    [ObservableProperty] private int asrConcurrency = 2;
-    [ObservableProperty] private double vadThreshold = .5;
-    [ObservableProperty] private int minimumSpeechMs = 250;
-    [ObservableProperty] private int minimumSilenceMs = 400;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial bool AlwaysChunk { get; set; }
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int AsrConcurrency { get; set; } = 2;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial double VadThreshold { get; set; } = .5;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int MinimumSpeechMs { get; set; } = 250;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int MinimumSilenceMs { get; set; } = 400;
     [JsonIgnore]
     public double OverlapMs
     {
@@ -115,19 +116,19 @@ public partial class AppSettings : ObservableObject
         OnPropertyChanged(nameof(ChunkSearchSeconds)); OnPropertyChanged(nameof(OverlapMs));
         OnPropertyChanged(nameof(CrispModelPath));
     }
-    [ObservableProperty] private int zeroDurationToleranceMs = 500;
-    [ObservableProperty] private long maximumUploadBytes = 2_900_000_000;
-    [ObservableProperty] private string theme = "系统";
-    [ObservableProperty] private bool reduceMotion = true;
-    public const int CurrentSchemaVersion = 6;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial int ZeroDurationToleranceMs { get; set; } = 500;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial long MaximumUploadBytes { get; set; } = 2_900_000_000;
+    [ObservableProperty, JsonPropertyOrder(1)] public partial string Theme { get; set; } = "系统";
+    [ObservableProperty, JsonPropertyOrder(1)] public partial bool ReduceMotion { get; set; } = true;
+    [JsonIgnore] public IReadOnlyList<string> ScribeModels => ["scribe_v3", "scribe_v2"];
+    public const int CurrentSchemaVersion = 7;
     public int SchemaVersion { get; init; } = CurrentSchemaVersion;
     public Dictionary<string, SubtitlePipelineProfile> PipelineLibrary { get; set; } = new(StringComparer.Ordinal);
-    public Dictionary<string, System.Text.Json.JsonElement> ArchivedPipelines { get; set; } = [];
     public Dictionary<string, ModelProfile> Models { get; set; } = [];
     public Dictionary<string, Dictionary<Cuelify.Core.Projects.TaskStage, string>> PipelineModelDefaults { get; set; } = [];
     public Dictionary<Cuelify.Core.Projects.TaskStage, string> ExecutionModels { get; set; } = [];
     public string DefaultPipelineId { get; set; } = SubtitlePipelinePresets.Direct.Id;
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public IEnumerable<SubtitlePipelineProfile> AllPipelines => SubtitlePipelinePresets.All.Concat(PipelineLibrary.Values);
     public string? TaskPipelineId { get; set; }
 
@@ -135,8 +136,8 @@ public partial class AppSettings : ObservableObject
     {
         var selected = provider ?? Provider;
         return selected == TranslationProvider.Local ? "local:" + LocalOptions().ModelId :
-            "cloud:" + Infrastructure.Storage.AtomicFile.Hash(new { Provider = selected,
-                Endpoint = new CloudTranslationOptions { BaseUrl = BaseUrl }.Endpoint().AbsoluteUri, Model = CloudModel.Trim() });
+            "cloud:" + Infrastructure.Storage.AtomicFile.Hash(new CloudModelKey(selected,
+                new CloudTranslationOptions { BaseUrl = BaseUrl }.Endpoint().AbsoluteUri, CloudModel.Trim()), DesktopJson.Default.CloudModelKey);
     }
     public string ModelName(TranslationProvider? provider = null) => (provider ?? Provider) == TranslationProvider.Local
         ? LocalOptions().Model.Name : $"{((provider ?? Provider) == TranslationProvider.DeepSeek ? "DeepSeek" : "OpenAI 兼容服务")} · {CloudModel.Trim()} · {BaseUrl.Trim()}";
@@ -186,25 +187,24 @@ public partial class AppSettings : ObservableObject
         ContextCues = GetPipeline().BeforeCues, FollowingContextCues = GetPipeline().AfterCues, MaximumAttempts = MaximumAttempts,
         MaximumBatchCharacters = GetProfile().BatchTranslation ? GetProfile().MaximumBatchCharacters : 50000, MaximumContextCharacters = GetPipeline().MaximumContextCharacters
     };
-    public AppSettings ForStep(Cuelify.Core.Projects.TaskStage kind, Cuelify.Core.Projects.MediaTaskDocument? task = null)
+    public AppSettings ForStep(Cuelify.Core.Projects.TaskStage kind)
     {
         var result = ConfigurationStore.Snapshot(this);
         if (kind is Cuelify.Core.Projects.TaskStage.Chunking or Cuelify.Core.Projects.TaskStage.Asr ||
             kind == Cuelify.Core.Projects.TaskStage.Subtitles && GetPipeline().Method == SegmentationMethod.Program) return result;
-        var id = StepModelId(kind, task);
+        var id = StepModelId(kind);
         if (id is null) throw new ArgumentException("请为此步骤选择模型。");
+        if (!Models.TryGetValue(id, out var model)) throw new ArgumentException("步骤使用的模型不存在，请重新选择。");
+        model.Apply(result);
+        if (result.Provider == TranslationProvider.Local && ModelFiles.TryGetValue(result.LocalOptions().ModelId, out var file))
         {
-            if (!Models.TryGetValue(id, out var model)) throw new ArgumentException("步骤使用的模型不存在，请重新选择。");
-            model.Apply(result);
-            result.LlamaServerPath = LlamaServerPath; result.LlamaServerVersion = LlamaServerVersion;
-            if (result.Provider == TranslationProvider.Local && ModelFiles.TryGetValue(result.LocalOptions().ModelId, out var file))
-            { result.ModelPath = file.Path; result.ModelSha256 = file.Sha256; }
+            result.ModelPath = file.Path; result.ModelSha256 = file.Sha256;
         }
         return result;
     }
-    public string? StepModelId(Cuelify.Core.Projects.TaskStage kind, Cuelify.Core.Projects.MediaTaskDocument? task = null) =>
-        ExecutionModels.GetValueOrDefault(kind) ?? task?.ModelOverrides.GetValueOrDefault(kind) ??
-            PipelineModelDefaults.GetValueOrDefault(GetPipeline().Id)?.GetValueOrDefault(kind) ?? GetPipeline().DefaultModels.GetValueOrDefault(kind);
+    public string? StepModelId(Cuelify.Core.Projects.TaskStage kind) =>
+        ExecutionModels.GetValueOrDefault(kind) ??
+            PipelineModelDefaults.GetValueOrDefault(GetPipeline().Id)?.GetValueOrDefault(kind);
     public CloudTranslationOptions CloudOptions() => new()
     {
         BaseUrl = BaseUrl, Model = CloudModel, Temperature = Number(Temperature, "温度"), TopP = Number(TopP, "采样范围"),

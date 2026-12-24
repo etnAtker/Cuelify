@@ -64,12 +64,13 @@ public sealed class SentenceLayoutSnapshotTests
         task.Translation.ResultPath = "old-translation.json";
         await AtomicFile.WriteJsonAsync(Path.Combine(store.MediaDirectory(project.Id, task.Id), task.Translation.ResultPath),
             new TranslationResult([cue with { TranslatedText = "已有译文" }], [], 0, 0), default);
+        await store.SaveTaskAsync(project.Id, task);
         var originalSegmentation = task.Subtitles; var originalTranslation = task.Translation;
         var oldSource = Path.Combine(store.MediaDirectory(project.Id, task.Id), originalSegmentation.ResultPath);
         var oldTranslation = Path.Combine(store.MediaDirectory(project.Id, task.Id), originalTranslation.ResultPath);
         var sourceHash = await AtomicFile.HashFileAsync(oldSource, default);
         var translationHash = await AtomicFile.HashFileAsync(oldTranslation, default);
-        await using var jobs = new DesktopJobService(fixture.Root);
+        await using var jobs = new DesktopJobService();
         var executor = new ProjectTaskService(jobs, store, () => "", _ => "");
         await executor.RunStageAsync(project, task, TaskStage.Subtitles, ProcessingMode.Restart, settings, new Progress<ProjectTaskProgress>(), default);
         var result = (await store.ReadResultAsync<SubtitlePipelineResult>(project.Id, task.Id, task.Subtitles.ResultPath, default))!;

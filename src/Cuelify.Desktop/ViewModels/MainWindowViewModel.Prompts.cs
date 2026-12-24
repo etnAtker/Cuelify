@@ -41,7 +41,7 @@ public partial class MainWindowViewModel
     public bool HasPromptPreviewStatus => !string.IsNullOrEmpty(PromptPreviewStatus);
     public string SettingsFooterStatus => HasPromptEdits || HasUnsavedSettings ? "有未保存的修改" : SettingsStatus;
     public string PromptKind => IsBuiltInPrompt ? "内置管线 · 创建副本后可编辑" : "自定义管线";
-    public string PromptReferences => PromptHasReferences ? "新媒体默认使用此管线" : "";
+    public string PromptReferences => PromptHasReferences ? "新项目默认使用此管线" : "";
     public string PromptNameError => string.IsNullOrWhiteSpace(ProfileName) ? "请填写管线名称。" :
         Settings.AllPipelines.Any(other => other.Id != _selectedPrompt?.Id && other.Name.Equals(ProfileName.Trim(), StringComparison.OrdinalIgnoreCase))
             ? "管线名称已存在，请使用其他名称。" : "";
@@ -161,7 +161,7 @@ public partial class MainWindowViewModel
     }
     private SubtitlePipelineProfile PromptDraft() => new(ProfileName.Trim(), (SegmentationMethod)SegmentationMethodIndex)
     {
-        Id = _selectedPrompt!.Id, Description = PromptDescription, DefaultModels = new(Settings.PipelineModelDefaults.GetValueOrDefault(_selectedPrompt.Id) ?? _selectedPrompt.DefaultModels),
+        Id = _selectedPrompt!.Id, Description = PromptDescription,
         Translation = new(ProfileName.Trim(), SystemTemplate, UserTemplate, BatchTranslation)
         { BatchSize = PromptBatchSize, MaximumBatchCharacters = PromptMaximumBatchCharacters },
         Segmentation = new(SegmentationSystem, SegmentationUser) { Parameters = ReadStageParameters(true) },
@@ -200,7 +200,7 @@ public partial class MainWindowViewModel
     partial void OnPromptMaximumBatchCharactersChanged(int value) => PromptChanged();
     partial void OnPromptSearchChanged(string value) => RefreshPromptFilter();
     partial void OnPromptFilterIndexChanged(int value) => RefreshPromptFilter();
-    partial void OnHasPromptEditsChanged(bool value) { OnPropertyChanged(nameof(SettingsHint)); OnPropertyChanged(nameof(SettingsFooterStatus)); }
+    partial void OnHasPromptEditsChanged(bool value) => OnPropertyChanged(nameof(SettingsFooterStatus));
     partial void OnSettingsStatusChanged(string value) => OnPropertyChanged(nameof(SettingsFooterStatus));
     partial void OnPromptSectionIndexChanged(int value) { if (value == 2 && !_loadingPrompt) PreviewPromptSample(); }
     partial void OnPromptSamplePreviewChanged(string value) { OnPropertyChanged(nameof(CanCopyPromptPreview)); CopyPromptPreviewCommand.NotifyCanExecuteChanged(); }
@@ -254,7 +254,14 @@ public partial class MainWindowViewModel
     {
         if (!CanDeletePrompt) return;
         var id = _selectedPrompt!.Id;
-        var message = $"删除管线“{Sanitize(ProfileName)}”？" + (PromptHasReferences ? $"\n{PromptReferences}\n新媒体的默认管线将切换为程序分句后翻译。" : "");
+        var reference = Projects.FirstOrDefault(project => project.Options is { } options &&
+            options.TryGetProperty("TaskPipelineId", out var pipeline) && pipeline.GetString() == id);
+        if (reference is not null)
+        {
+            SettingsStatus = $"项目「{reference.Name}」正在使用此管线，请先在项目设置中更换。";
+            return;
+        }
+        var message = $"删除管线“{Sanitize(ProfileName)}”？" + (PromptHasReferences ? $"\n{PromptReferences}\n新项目的默认管线将切换为程序分句后翻译。" : "");
         if (!await _dialogs.ConfirmAsync(message) || !CanDeletePrompt || id != _selectedPrompt?.Id) return;
         if (!Settings.PipelineLibrary.ContainsKey(id))
         {
@@ -296,8 +303,7 @@ public partial class MainWindowViewModel
                 var words = new Core.Speech.WordToken[] { new("Hello.", TimeSpan.Zero, TimeSpan.FromSeconds(1), null), new("How are you?", TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), null) };
                 request = PipelinePromptBuilder.Build(words, PipelinePromptBuilder.Plan(words, pipeline)[0], pipeline, settings);
             }
-            PromptSamplePreview = Sanitize(JsonSerializer.Serialize(request.Messages, new JsonSerializerOptions
-            { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            PromptSamplePreview = Sanitize(JsonSerializer.Serialize(request.Messages, DesktopJson.Preview.IReadOnlyListPromptMessage));
             PromptSystemPreview = Sanitize(string.Join(Environment.NewLine, request.Messages.Where(message => message.Role == "system").Select(message => message.Content)));
             PromptUserPreview = Sanitize(string.Join(Environment.NewLine, request.Messages.Where(message => message.Role == "user").Select(message => message.Content)));
             PromptPreviewError = ""; PromptPreviewStatus = "";

@@ -41,39 +41,19 @@ public sealed class StageVersionStoreTests
         Assert.Empty(task.Translation.Version);
     }
     [Fact]
-    public async Task SchemaOneMigrationRetainsBothPipelineBranchesAndBacksUpOriginalDescriptors()
+    public async Task OlderTaskIsLeftUntouched()
     {
-        using var directory = new TestDirectory(); var store = new ProjectStore(directory.Path); var project = new ProjectDocument();
-        var task = new MediaTaskDocument { SchemaVersion = 1, InputPath = "media.mp4", Options = JsonSerializer.SerializeToElement(new { TaskPipelineId = "pipeline-joint" }) };
-        task.Chunking = await Record(store, project.Id, task, TaskStage.Chunking, null, null);
-        task.Asr = await Record(store, project.Id, task, TaskStage.Asr, task.Chunking, TaskStage.Chunking);
-        var segmentation = await Record(store, project.Id, task, TaskStage.Subtitles, task.Asr, TaskStage.Asr);
-        task.Translation = await Record(store, project.Id, task, TaskStage.Translation, segmentation, TaskStage.Subtitles);
-        var cues = new[] { new SubtitleCue("cue-1", TimeSpan.Zero, TimeSpan.FromSeconds(1), "原文", "译文") };
-        await AtomicFile.WriteJsonAsync(store.ResolveResult(project.Id, task.Id, segmentation.ResultPath),
-            new SubtitlePipelineResult(cues, [new SourceWordRange(0, 1)], 0, 0), CancellationToken.None);
-        await AtomicFile.WriteJsonAsync(store.ResolveResult(project.Id, task.Id, task.Translation.ResultPath), new TranslationResult(cues, [], 0, 0), CancellationToken.None);
-        var oldResult = task.Translation.Version;
-        task.Subtitles = await Record(store, project.Id, task, TaskStage.Subtitles, task.Asr, TaskStage.Asr, ProcessingState.Failed, "pipeline-joint");
-        var failedJoint = task.Subtitles.Version;
-        foreach (var kind in Enum.GetValues<TaskStage>())
-        {
-            var record = task.Stage(kind); record.UpstreamStage = null; record.UpstreamVersionId = ""; record.CreatedAt = default;
-            await AtomicFile.WriteJsonAsync(Path.Combine(store.StageDirectory(project.Id, task.Id, kind, record.Version), "stage.json"), record, CancellationToken.None);
-        }
-        await store.SaveTaskAsync(project.Id, task);
-        using var projectLock = store.AcquireProject(project.Id);
-        var migrated = await store.LoadTaskAsync(project.Id, task.Id);
-        Assert.Equal(3, migrated.SchemaVersion); Assert.Equal(oldResult, migrated.Translation.Version);
-        Assert.Equal(TaskStage.Subtitles, migrated.Translation.UpstreamStage);
-        Assert.Contains(await store.VersionsAsync(project.Id, migrated, TaskStage.Translation), v => v.Version == failedJoint && v.Archived);
-        Assert.True(File.Exists(Path.Combine(store.MediaDirectory(project.Id, task.Id), "task.json.schema1.backup")));
-        var originalJoint = Path.Combine(store.StageDirectory(project.Id, task.Id, TaskStage.Subtitles, failedJoint), "stage.json");
-        Assert.True(File.Exists(originalJoint + ".schema1.backup"));
-        await store.SelectDownstreamAsync(project.Id, migrated, TaskStage.Asr);
-        Assert.Equal(segmentation.Version, migrated.Subtitles.Version); Assert.Equal(oldResult, migrated.Translation.Version);
-        Assert.Equal(new[] { new SourceWordRange(0, 1) }, (await store.ReadResultAsync<TranslationResult>(project.Id, task.Id, migrated.Translation.ResultPath))!.Ranges);
+        using var directory = new TestDirectory();
+        var store = new ProjectStore(directory.Path);
+        var project = new ProjectDocument();
+        var task = new MediaTaskDocument { InputPath = "media.mp4", SchemaVersion = 3 };
+        var path = Path.Combine(store.MediaDirectory(project.Id, task.Id), "task.json");
+        await AtomicFile.WriteJsonAsync(path, task, default);
+        var original = await File.ReadAllTextAsync(path);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadTaskAsync(project.Id, task.Id));
+        Assert.Equal(original, await File.ReadAllTextAsync(path));
     }
+
     [Fact]
     public void ProgramSegmentationHasContinuousWordRangesAndDoesNotMutateRawWords()
     {

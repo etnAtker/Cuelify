@@ -18,7 +18,7 @@ public partial class MainWindowViewModel
         try
         {
             PipelineModels.Clear(); foreach (var choice in WorkspaceModels(Settings)) PipelineModels.Add(choice);
-            var defaults = Settings.PipelineModelDefaults.GetValueOrDefault(_selectedPrompt!.Id) ?? _selectedPrompt.DefaultModels;
+            var defaults = Settings.PipelineModelDefaults.GetValueOrDefault(_selectedPrompt!.Id) ?? [];
             DefaultSegmentationModel = PipelineModels.FirstOrDefault(m => m.Settings.ModelKey() == defaults.GetValueOrDefault(TaskStage.Subtitles));
             DefaultTranslationModel = PipelineModels.FirstOrDefault(m => m.Settings.ModelKey() == defaults.GetValueOrDefault(TaskStage.Translation));
         }

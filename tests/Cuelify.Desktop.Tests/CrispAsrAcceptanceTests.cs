@@ -54,8 +54,8 @@ public sealed class CrispAsrAcceptanceTests
         var log = client.Diagnostic;
         await client.DisposeAsync();
         await AtomicFile.WriteJsonAsync(Path.Combine(root, "resident-evidence.json"),
-            new { ColdSeconds = coldSeconds, WarmSeconds = warmSeconds, SameProcess = true,
-                SameWords = true, ActiveInferenceCancelled = true, Restarted = true, Released = true }, default);
+            JsonSerializer.SerializeToElement(new { ColdSeconds = coldSeconds, WarmSeconds = warmSeconds, SameProcess = true,
+                SameWords = true, ActiveInferenceCancelled = true, Restarted = true, Released = true }), default);
         await AtomicFile.WriteTextAsync(Path.Combine(root, "resident-server.log"), log, true, default);
     }
     [CrispGpuFact]
@@ -77,7 +77,7 @@ public sealed class CrispAsrAcceptanceTests
                 Assert.True(before.Contains(process.Id) || process.HasExited);
             }
         }
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "cancellation-evidence.json"), new { Cancelled = true, NewProcessesRemaining = 0 }, default);
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "cancellation-evidence.json"), JsonSerializer.SerializeToElement(new { Cancelled = true, NewProcessesRemaining = 0 }), default);
     }
     [CrispGpuFact]
     public async Task ProductionDownloadersInstallVulkanRuntimeAndVerifyExistingQ8Models()
@@ -91,8 +91,8 @@ public sealed class CrispAsrAcceptanceTests
         var asr = await models.DownloadAsync(CrispAsrModels.Default, Path.GetDirectoryName(Environment.GetEnvironmentVariable("CUELIFY_CRISP_MODEL"))!, progress, timeout.Token);
         var aligner = await models.DownloadAsync(CrispAsrModels.Aligner, Path.GetDirectoryName(Environment.GetEnvironmentVariable("CUELIFY_CRISP_ALIGNER"))!, progress, timeout.Token);
         Assert.Equal(64, asr.Sha256.Length); Assert.Equal(64, aligner.Sha256.Length); Assert.True(File.Exists(runtime.ServerPath));
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "download-evidence.json"), new { runtime, asr, aligner,
-            RuntimeDownloaded = true, ModelEvidence = "动态查询来源并校验已有 GGUF，非重新下载模型正文" }, timeout.Token);
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "download-evidence.json"), JsonSerializer.SerializeToElement(new { runtime, asr, aligner,
+            RuntimeDownloaded = true, ModelEvidence = "动态查询来源并校验已有 GGUF，非重新下载模型正文" }), timeout.Token);
     }
     [CrispGpuFact]
     public async Task RealProjectStagesRecognizeTranslateResumeAndExportWithoutCloudCredentials()
@@ -111,10 +111,10 @@ public sealed class CrispAsrAcceptanceTests
         var profile = ModelProfile.Capture(settings); settings.Models[profile.Id] = profile;
         settings.PipelineModelDefaults[SubtitlePipelinePresets.Direct.Id][TaskStage.Translation] = profile.Id;
         var project = new ProjectDocument { Id = "b7ebac4f6fea4a84a21b82a4047bd4d1", Name = "CrispASR 完整验证" };
-        var task = new MediaTaskDocument { Id = "e804d69982104990bb897e79a3f30eba", InputPath = Environment.GetEnvironmentVariable("CUELIFY_CRISP_INPUT")!, Options = JsonSerializer.SerializeToElement(settings) };
+        var task = new MediaTaskDocument { Id = "e804d69982104990bb897e79a3f30eba", InputPath = Environment.GetEnvironmentVariable("CUELIFY_CRISP_INPUT")! };
         project.MediaIds.Add(task.Id); var store = new ProjectStore(root);
         await store.SaveAsync(project); await store.SaveTaskAsync(project.Id, task);
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var executor = new ProjectTaskService(jobs, store, () => "", _ => "");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
         var progress = new Progress<ProjectTaskProgress>(p => Console.WriteLine($"{p.Stage}: {p.Message} {p.WorkProgress?.Completed}/{p.WorkProgress?.Total}"));
@@ -151,11 +151,11 @@ public sealed class CrispAsrAcceptanceTests
         Assert.Equal(0, resumed.AsrRequests); Assert.Equal(prepared.Files.Count, resumed.CacheHits); Assert.Equal(asr.Words, resumed.Words);
         await jobs.TestEngineAsync(settings, "", timeout.Token); Assert.Contains("GPU 卸载", jobs.EngineDiagnostic);
         await jobs.ReleaseEmbeddedModelAsync();
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), new { Project = project.Id, IsolatedCopy = true, Input = task.InputPath,
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "evidence.json"), JsonSerializer.SerializeToElement(new { Project = project.Id, IsolatedCopy = true, Input = task.InputPath,
             Seconds = elapsed, StageSeconds = stageSeconds, ResidentServerStarts = addresses.Length, Protocol = "HTTP verbose_json",
             prepared.Duration, Chunks = prepared.Files.Count, Words = asr.Words.Count, asr.AsrRequests, asr.CacheHits,
             Cues = translated.Cues.Count, TranslationCalls = translated.EngineCalls, TranslationCacheHits = translated.CacheHits,
             ResumedAsrRequests = resumed.AsrRequests, ResumedCacheHits = resumed.CacheHits, Diagnostic = jobs.EngineDiagnostic,
-            CloudCalls = 0, FrozenCues = true, Released = true }, timeout.Token);
+            CloudCalls = 0, FrozenCues = true, Released = true }), timeout.Token);
     }
 }

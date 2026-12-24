@@ -28,7 +28,7 @@ public sealed class LocalServiceGpuTests
         var settings = new AppSettings { Provider = TranslationProvider.Local,
             ModelPath = Environment.GetEnvironmentVariable("CUELIFY_LOCAL_MODEL")!,
             LlamaServerPath = Environment.GetEnvironmentVariable("CUELIFY_LOCAL_SERVER")!, ModelSha256 = "过时且无效的身份哈希" };
-        await using var jobs = new DesktopJobService(root);
+        await using var jobs = new DesktopJobService();
         var progress = new Stages();
         await jobs.ValidateLocalAsync(settings, timeout.Token, progress);
         Assert.Contains(progress.Events, item => item.Stage == LocalPreparationStage.LoadingModel);
@@ -43,8 +43,8 @@ public sealed class LocalServiceGpuTests
         progress.Events.Clear(); settings.ModelSha256 = "另一个旧哈希"; await jobs.ValidateLocalAsync(settings, timeout.Token, progress);
         Assert.Equal(LocalPreparationStage.ReusingService, Assert.Single(progress.Events).Stage);
         await jobs.ReleaseEmbeddedModelAsync();
-        await AtomicFile.WriteJsonAsync(Path.Combine(root, "desktop-service-evidence.json"), new { ColdStages = cold,
-            ReusedWarmupTestAndPreview = true, IgnoredStoredSha = true, Diagnostic = diagnostic, FreshTestRequests = 1, CacheHits = 0, ServiceReleased = true }, timeout.Token);
+        await AtomicFile.WriteJsonAsync(Path.Combine(root, "desktop-service-evidence.json"), System.Text.Json.JsonSerializer.SerializeToElement(new { ColdStages = cold,
+            ReusedWarmupTestAndPreview = true, IgnoredStoredSha = true, Diagnostic = diagnostic, FreshTestRequests = 1, CacheHits = 0, ServiceReleased = true }), timeout.Token);
     }
     private sealed class Stages : IProgress<LocalPreparationProgress>
     {

@@ -21,21 +21,15 @@ public sealed class StageProgressTests
     private static Task Flush() => Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background).GetTask();
 
     [Fact]
-    public void OldSnapshotsAreRecognizedWithoutChangingTheirStoredMetadata()
+    public void SegmentationSnapshotContainsOnlyTheSelectedPipeline()
     {
         using var fixture = new Fixture(); var settings = fixture.Store.CreateDefaults();
         settings.TaskPipelineId = SubtitlePipelinePresets.TwoStage.Id;
-        var snapshot = JsonSerializer.SerializeToNode(StageSettingsSnapshot.Capture(TaskStage.Subtitles, settings))!.AsObject();
-        var id = snapshot["TaskPipelineId"]!.GetValue<string>();
-        snapshot["PipelineLibrary"]![id]!.AsObject().Remove("SegmentationFormat");
-        var old = JsonSerializer.SerializeToElement(snapshot);
-        Assert.True(PipelineSettingsMigration.IsLegacySegmentation(old));
-        var displayed = ConfigurationStore.ReadSnapshot(old)!;
-        Assert.Equal(SegmentationOutputFormat.SourceTexts, displayed.GetPipeline().SegmentationFormat);
-        Assert.False(old.GetProperty("PipelineLibrary").GetProperty(id).TryGetProperty("SegmentationFormat", out _));
-        var current = StageSettingsSnapshot.Capture(TaskStage.Subtitles, displayed.ForStep(TaskStage.Subtitles));
-        Assert.False(PipelineSettingsMigration.IsLegacySegmentation(current));
-        Assert.Equal(1, current.GetProperty("PipelineLibrary").EnumerateObject().Single().Value.GetProperty("SegmentationFormat").GetInt32());
+        var snapshot = StageSettingsSnapshot.Capture(TaskStage.Subtitles, settings);
+        var restored = ConfigurationStore.ReadSnapshot(snapshot)!;
+        Assert.Single(restored.PipelineLibrary);
+        Assert.Equal(SegmentationOutputFormat.SourceTexts, restored.GetPipeline().SegmentationFormat);
+        Assert.False(snapshot.TryGetProperty("Models", out _));
     }
 
     [AvaloniaTheory]

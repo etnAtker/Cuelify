@@ -30,13 +30,7 @@ public sealed class RefactorWorkflowTests
     { model.Workspace.SelectedStep = model.Workspace.Steps.Single(s => s.Kind == kind); await model.WaitForWorkspaceAsync(); }
     private static async Task All(MainWindowViewModel model)
     { foreach (var step in TaskStagePlan.Steps()) await WorkspaceTestActions.ExecuteAsync(model, $"{step}:Complete"); }
-    private static JsonElement Legacy(JsonElement snapshot, bool missing)
-    {
-        var node = JsonNode.Parse(snapshot.GetRawText())!;
-        var pipeline = node["PipelineLibrary"]![node["TaskPipelineId"]!.GetValue<string>()]!.AsObject();
-        if (missing) pipeline.Remove("SegmentationFormat"); else pipeline["SegmentationFormat"] = 0;
-        return JsonSerializer.SerializeToElement(node);
-    }
+
 
     [Theory]
     [InlineData(TaskStage.Subtitles)]
@@ -59,56 +53,6 @@ public sealed class RefactorWorkflowTests
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CompletedLegacyBranchCanTranslateExportAndBeRestored(bool missing)
-    {
-        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage); await All(model);
-        var project = model.SelectedProject!; var task = model.SelectedMedia!.Document; var store = new ProjectStore(fixture.Root);
-        task.Subtitles.Settings = Legacy(task.Subtitles.Settings!.Value, missing);
-        var oldSnapshot = task.Subtitles.Settings.Value.GetRawText(); var oldVersion = task.Subtitles.Version;
-        var generated = fixture.Jobs.Generations; var original = model.Rows.Select(r => r.Cue).ToArray();
-        await WorkspaceTestActions.ExecuteAsync(model, "Translation:Restart");
-        var oldTranslation = task.Translation.Version;
-        Assert.Equal(generated, fixture.Jobs.Generations); Assert.Equal(oldVersion, task.Subtitles.Version);
-        Assert.Equal(original.Select(c => (c.Id, c.Start, c.End)), model.Rows.Select(r => (r.Id, r.Cue.Start, r.Cue.End)));
-        fixture.Dialogs.SavePath = Path.Combine(fixture.Root, "old.srt");
-        await model.Workspace.ExportCommand.ExecuteAsync(null); Assert.True(File.Exists(fixture.Dialogs.SavePath));
-        await WorkspaceTestActions.ExecuteAsync(model, "Subtitles:Restart");
-        Assert.NotEqual(oldVersion, task.Subtitles.Version); Assert.Empty(task.Translation.Version);
-        model.Workspace.Version = model.Workspace.Versions.Single(v => v.Record.Version == oldVersion); await model.WaitForWorkspaceAsync();
-        await model.Workspace.SetCurrentCommand.ExecuteAsync(null);
-        Assert.Equal(oldTranslation, task.Translation.Version); Assert.True(JsonNode.DeepEquals(JsonNode.Parse(oldSnapshot), JsonNode.Parse(task.Subtitles.Settings!.Value.GetRawText())));
-        await Tab(model, TaskStage.Translation); Assert.True(model.Workspace.CanExport);
-        var saved = await store.ReadTaskAsync(project.Id, task.Id);
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(oldSnapshot), JsonNode.Parse(saved.Subtitles.Settings!.Value.GetRawText())));
-    }
-
-    [AvaloniaTheory]
-    [InlineData(ProcessingState.Failed, false)]
-    [InlineData(ProcessingState.Cancelled, true)]
-    public async Task IncompleteLegacyCannotResumeThroughStepOrBatchAndRestartCreatesTexts(ProcessingState state, bool missing)
-    {
-        using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage); await All(model);
-        var task = model.SelectedMedia!.Document; var project = model.SelectedProject!; var store = new ProjectStore(fixture.Root);
-        task.Subtitles.Settings = Legacy(task.Subtitles.Settings!.Value, missing); task.Subtitles.State = state;
-        task.Subtitles.FailedUnits = ["old-block.json"]; task.Translation = new();
-        await Tab(model, TaskStage.Asr); await Tab(model, TaskStage.Subtitles);
-        Assert.DoesNotContain(model.Workspace.StepOperations, c => c.Operation is "Subtitles:Complete" or "Subtitles:RetryFailed");
-        Assert.Contains("请重新分句", model.Workspace.ResultError);
-        var executor = new ProjectTaskService(fixture.Jobs, store, () => "fake-eleven", _ => "fake-translation");
-        var settings = ConfigurationStore.ReadSnapshot(task.Options)!; var progress = new InlineProgress<ProjectTaskProgress>(_ => { });
-        var snapshot = task.Subtitles.Settings.Value.GetRawText(); var version = task.Subtitles.Version; var calls = fixture.Jobs.Generations;
-        foreach (var mode in new[] { ProcessingMode.Complete, ProcessingMode.RetryFailed })
-            await Assert.ThrowsAsync<ArgumentException>(() => executor.RunStageAsync(project, task, TaskStage.Subtitles, mode, settings, progress, default));
-        await Assert.ThrowsAsync<ArgumentException>(() => executor.RunAllAsync(project, task, settings, progress, default));
-        Assert.Equal(calls, fixture.Jobs.Generations); Assert.Equal(snapshot, task.Subtitles.Settings.Value.GetRawText());
-        await WorkspaceTestActions.ExecuteAsync(model, "Subtitles:Restart");
-        Assert.NotEqual(version, task.Subtitles.Version); Assert.False(PipelineSettingsMigration.IsLegacySegmentation(task.Subtitles.Settings));
-        Assert.Contains(model.Workspace.Versions, v => v.Record.Version == version && JsonNode.DeepEquals(JsonNode.Parse(snapshot), JsonNode.Parse(v.Record.Settings!.Value.GetRawText())));
-    }
-
-    [AvaloniaTheory]
-    [InlineData(false)]
-    [InlineData(true)]
     public async Task PureLocalBatchDoesNotUnlockCredentials(bool program)
     {
         using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model, SubtitlePipelinePresets.TwoStage);
@@ -120,8 +64,7 @@ public sealed class RefactorWorkflowTests
         }
         foreach (var kind in program ? new[] { TaskStage.Translation } : new[] { TaskStage.Subtitles, TaskStage.Translation })
         {
-            await Tab(model, kind); model.Workspace.StepModel = model.Workspace.Models.First(m => m.Settings.Provider == TranslationProvider.Local);
-            await model.Workspace.SaveStepModelCommand.ExecuteAsync(null);
+            await Tab(model, kind); await WorkspaceTestActions.SetProjectModelAsync(model, kind, model.PipelineModels.First(m => m.Settings.Provider == TranslationProvider.Local).Settings.ModelKey());
         }
         model.LockCredentialsCommand.Execute(null); fixture.Dialogs.AcceptPassword = false;
         model.Workspace.BatchCommand.Execute(null); await model.Workspace.SubmitDialogCommand.ExecuteAsync(null);
@@ -146,7 +89,7 @@ public sealed class RefactorWorkflowTests
         if (engineFails) fixture.Jobs.TranslationFailure = new InvalidDataException("原始执行失败");
         var executor = new ProjectTaskService(fixture.Jobs, store, () => "fake-eleven", _ => "fake-translation");
         var error = await Assert.ThrowsAnyAsync<Exception>(() => executor.RunStageAsync(project, task, TaskStage.Translation,
-            ProcessingMode.Complete, ConfigurationStore.ReadSnapshot(task.Options)!, new InlineProgress<ProjectTaskProgress>(_ => { }), default));
+            ProcessingMode.Complete, ConfigurationStore.ForProject(model.SelectedProject!, model.Settings), new InlineProgress<ProjectTaskProgress>(_ => { }), default));
         Assert.Equal(ProcessingState.Failed, task.Translation.State);
         Assert.Equal(ProcessingState.Failed, (await store.ReadTaskAsync(project.Id, task.Id)).Translation.State);
         var record = await AtomicFile.ReadJsonAsync<StageRecord>(Path.Combine(store.StageDirectory(project.Id, task.Id, TaskStage.Translation, task.Translation.Version), "stage.json"), default);
@@ -160,7 +103,7 @@ public sealed class RefactorWorkflowTests
         using var fixture = new Fixture(); fixture.Jobs.Partial = true;
         await using var model = fixture.Model(); await Import(fixture, model); await All(model);
         var task = model.SelectedMedia!.Document; var version = task.Translation.Version;
-        task.ModelOverrides[TaskStage.Translation] = "missing-model";
+        model.SelectedProject!.ModelOverrides[TaskStage.Translation] = "missing-model";
         fixture.Jobs.Partial = false;
         model.Workspace.BatchCommand.Execute(null); await model.Workspace.SubmitDialogCommand.ExecuteAsync(null);
         Assert.Equal(version, task.Translation.Version); Assert.True(task.Translation.IsReady);
@@ -174,7 +117,11 @@ public sealed class RefactorWorkflowTests
         var second = Path.Combine(fixture.Root, "second.mp4"); await File.WriteAllTextAsync(second, "fixture"); await model.AddMediaPathsAsync([second]);
         var project = model.SelectedProject!; var task = model.MediaTasks[0].Document; var store = new ProjectStore(fixture.Root);
         fixture.Jobs.TranslationFailure = new Cuelify.Infrastructure.ServiceCredentialException("翻译服务");
-        fixture.Jobs.TranslationProgress = _ => Directory.CreateDirectory(Path.Combine(store.StageDirectory(project.Id, task.Id, TaskStage.Translation, task.Translation.Version), "stage.json"));
+        fixture.Jobs.TranslationProgress = _ =>
+        {
+            var path = Path.Combine(store.MediaDirectory(project.Id, task.Id), "task.json");
+            File.Delete(path); Directory.CreateDirectory(path);
+        };
         await model.RunProjectCommand.ExecuteAsync(null);
         Assert.Equal(ProcessingState.Failed, project.Batch!.State);
         Assert.Equal(ProcessingState.NotStarted, model.MediaTasks[1].Document.Asr.State);
@@ -182,18 +129,21 @@ public sealed class RefactorWorkflowTests
     }
 
     [AvaloniaFact]
-    public async Task MetadataWriteFailureStillPersistsFailedTask()
+    public async Task MetadataWriteFailureStopsProcessing()
     {
         using var fixture = new Fixture(); await using var model = fixture.Model(); await Import(fixture, model);
         foreach (var kind in new[] { TaskStage.Chunking, TaskStage.Asr, TaskStage.Subtitles }) await WorkspaceTestActions.ExecuteAsync(model, $"{kind}:Complete");
         var task = model.SelectedMedia!.Document; var project = model.SelectedProject!; var store = new ProjectStore(fixture.Root);
-        fixture.Jobs.TranslationProgress = _ => Directory.CreateDirectory(Path.Combine(store.StageDirectory(project.Id, task.Id, TaskStage.Translation, task.Translation.Version), "stage.json"));
+        fixture.Jobs.TranslationProgress = _ =>
+        {
+            var path = Path.Combine(store.MediaDirectory(project.Id, task.Id), "task.json");
+            File.Delete(path); Directory.CreateDirectory(path);
+        };
         var executor = new ProjectTaskService(fixture.Jobs, store, () => "fake-eleven", _ => "fake-translation");
         var error = await Assert.ThrowsAnyAsync<Exception>(() => executor.RunStageAsync(project, task, TaskStage.Translation,
-            ProcessingMode.Complete, ConfigurationStore.ReadSnapshot(task.Options)!, new InlineProgress<ProjectTaskProgress>(_ => { }), default));
-        Assert.True(error is IOException or UnauthorizedAccessException);
+            ProcessingMode.Complete, ConfigurationStore.ForProject(model.SelectedProject!, model.Settings), new InlineProgress<ProjectTaskProgress>(_ => { }), default));
+        Assert.IsType<InvalidOperationException>(error);
         Assert.Equal(ProcessingState.Failed, task.Translation.State);
-        Assert.Equal(ProcessingState.Failed, (await store.ReadTaskAsync(project.Id, task.Id)).Translation.State);
     }
 
     [AvaloniaFact]

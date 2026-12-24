@@ -143,11 +143,11 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
         get { var profile = TaskPipeline ?? _savedSettings.GetPipeline(); return profile.Name; }
     }
     public string TaskServiceSummary => TaskProviderIndex == (int)TranslationProvider.Local ? $"llama.cpp · {EmbeddedModelCatalog.Get(_savedSettings.LocalOptions().ModelId).Name}" : $"{ProviderNames[Math.Clamp(TaskProviderIndex, 0, 2)]} · {_savedSettings.CloudModel}";
-    public string SettingsHint => IsBusy ? "任务正在进行，相关设置暂时无法修改。" : HasUnsavedSettings || HasPromptEdits ? "有未保存的修改。保存后用于新的处理。" : "已保存的设置用于新的处理。";
+    public string SettingsHint => IsBusy ? "任务正在进行，相关设置暂时无法修改。" : "保存后用于新任务和重新执行的步骤，已有版本保留原设置。";
 
     public MainWindowViewModel(IDesktopJobService jobs, ConfigurationStore store, IWindowDialogs dialogs, CredentialStore? credentials = null, IModelDownloadService? downloads = null, ILlamaPackageService? packages = null, ILlamaPackageService? crispPackages = null)
     {
-        _jobs = jobs; _store = store; _dialogs = dialogs; _exporter = new(dialogs); _credentials = credentials ?? new CredentialStore(store.Root);
+        _jobs = jobs; _store = store; _dialogs = dialogs; _exporter = new(dialogs, Path.Combine(Path.GetFullPath(store.Root), "Projects")); _credentials = credentials ?? new CredentialStore(store.Root);
         InitializeProjects();
         Settings = store.CreateDefaults(); InitializeModelDownloads(downloads);
         InitializeLlamaPackages(packages);
@@ -208,7 +208,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     { OnPropertyChanged(nameof(FileName)); if (_restoringTask) return; _settingMedia = true; SelectedMedia = null; _settingMedia = false; _taskOptionBase = null; CueSelection.Clear(); Rows.Clear(); _isComplete = false; _jobSettings = null; CanContinue = false; Step = WorkflowStep.File; Error = ""; Status = "待开始"; MediaSummary = ""; OnPropertyChanged(nameof(FileName)); OnPropertyChanged(nameof(ResultSummary)); OnPropertyChanged(nameof(HasRows)); RefreshCommands(); }
     partial void OnIsBusyChanged(bool value) { RefreshCommands(); OnPropertyChanged(nameof(IsProcessing)); OnPropertyChanged(nameof(ShowActivitySettings)); OnPropertyChanged(nameof(SettingsHint)); Workspace?.Refresh(); }
     partial void OnIsInitializingChanged(bool value) { RefreshCommands(); OnPropertyChanged(nameof(ShowProjectEmptyState)); }
-    partial void OnIsSavingSettingsChanged(bool value) { RefreshCommands(); if (!value) ResumePendingWorkspaceAction(); }
+    partial void OnIsSavingSettingsChanged(bool value) { RefreshCommands(); }
     partial void OnErrorChanged(string value)
     {
         if (value.Length == 0) SettingsError = "";
@@ -218,7 +218,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
     partial void OnProfileNameChanged(string value) => PromptChanged();
     partial void OnSystemTemplateChanged(string value) => PromptChanged();
     partial void OnUserTemplateChanged(string value) => PromptChanged();
-    partial void OnHasUnsavedSettingsChanged(bool value) { OnPropertyChanged(nameof(SettingsHint)); OnPropertyChanged(nameof(SettingsFooterStatus)); if (value) SettingsStatus = ""; }
+    partial void OnHasUnsavedSettingsChanged(bool value) { OnPropertyChanged(nameof(SettingsFooterStatus)); if (value) SettingsStatus = ""; }
     partial void OnTaskProviderIndexChanged(int value) { OnPropertyChanged(nameof(TaskPipeline)); OnPropertyChanged(nameof(TaskPromptSummary)); OnPropertyChanged(nameof(TaskServiceSummary)); OnPropertyChanged(nameof(TaskOptionsChanged)); OnPropertyChanged(nameof(RunButtonText)); RefreshCommands(); }
     partial void OnTaskSourceLanguageChanged(string value) { OnPropertyChanged(nameof(TaskOptionsChanged)); OnPropertyChanged(nameof(RunButtonText)); RefreshCommands(); }
     partial void OnTaskTargetLanguageChanged(string value) { OnPropertyChanged(nameof(TaskOptionsChanged)); OnPropertyChanged(nameof(RunButtonText)); RefreshCommands(); }
@@ -301,11 +301,13 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
             InitializePipelineLibrary();
             _savedSettings = ConfigurationStore.Snapshot(Settings); ApplyTaskDefaults(); HasUnsavedSettings = false;
             AddLog("设置已加载。");
-            await LoadProjectsAsync();
             if (!string.IsNullOrWhiteSpace(_store.LastLoadNotice)) { SettingsStatus = _store.LastLoadNotice; AddLog(SettingsStatus); }
         }
         catch (Exception exception) { ReportError(exception); }
-        finally { _loadingSettings = false; IsInitializing = false; }
+        finally { _loadingSettings = false; }
+        try { await LoadProjectsAsync(); }
+        catch (Exception exception) { ReportError(exception); }
+        finally { IsInitializing = false; }
     }
     [RelayCommand(CanExecute = nameof(CanConfigure))]
     private async Task ChooseMediaAsync()
@@ -345,7 +347,7 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
             OnPropertyChanged(nameof(SelectedPipeline)); OnPropertyChanged(nameof(VisibleSelectedPipeline));
             _savedSettings = snapshot; RefreshTaskPipelines(); HasUnsavedSettings = false; SettingsStatus = "设置已保存";
             OnPropertyChanged(nameof(TaskPromptSummary)); OnPropertyChanged(nameof(TaskServiceSummary));
-            Error = ""; AddLog("设置和字幕管线已保存。"); Workspace.RefreshModels(); LoadPipelineModels(); RefreshCommands();
+            Error = ""; AddLog("设置和字幕管线已保存。"); Workspace.RefreshProjectModel(); LoadPipelineModels(); RefreshCommands();
         }
         catch (Exception exception) { ReportError(exception); }
         finally { IsSavingSettings = false; }
@@ -489,16 +491,20 @@ public partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
         if (_disposed) return;
         using var feedback = Activity.Begin("正在停止任务并释放资源…", immediate: true);
         _disposed = true; _cancellation?.Cancel(); _credentialCancellation.Cancel();
-        await _credentialSave;
         CancelPendingRun();
-        if (_operation is not null) await _operation;
-        if (_credentialOperation is not null) await _credentialOperation;
-        await _navigation; await _navigationTask;
-        await WaitForWorkspaceAsync();
-        await _jobs.DisposeAsync(); _credentials.Dispose(); LoadCredentials(); _credentialCancellation.Dispose();
-        _modelHttp?.Dispose();
-        _llamaHttp?.Dispose();
-        _crispHttp?.Dispose();
-        Settings.PropertyChanged -= SettingsChanged;
+        try
+        {
+            await _credentialSave;
+            if (_operation is not null) await _operation;
+            if (_credentialOperation is not null) await _credentialOperation;
+            await _navigation; await _navigationTask; await WaitForWorkspaceAsync();
+        }
+        finally
+        {
+            _credentials.Dispose(); LoadCredentials(); _credentialCancellation.Dispose();
+            _modelHttp?.Dispose(); _llamaHttp?.Dispose(); _crispHttp?.Dispose();
+            Settings.PropertyChanged -= SettingsChanged;
+            await _jobs.DisposeAsync();
+        }
     }
 }

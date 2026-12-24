@@ -253,6 +253,20 @@ public sealed class EmbeddedModelPromptTests
     }
 
     [AvaloniaFact]
+    public async Task CannotDeletePipelineUsedByProject()
+    {
+        using var fixture = new Fixture(); await using var model = fixture.Model();
+        model.CopyPromptCommand.Execute(null); await model.SavePromptCommand.ExecuteAsync(null);
+        var id = model.SelectedPipeline!.Id;
+        var options = ConfigurationStore.ProjectOptions(new AppSettings { TaskPipelineId = id, PipelineLibrary = model.Settings.PipelineLibrary });
+        model.Projects.Add(new() { Name = "示例项目", Options = options });
+        fixture.Dialogs.Confirm = true;
+        await model.DeletePromptCommand.ExecuteAsync(null);
+        Assert.Contains("示例项目", model.SettingsStatus);
+        Assert.Contains(id, (await fixture.Store.LoadAsync())!.PipelineLibrary.Keys);
+    }
+
+    [AvaloniaFact]
     public async Task DeletingReferencedCustomTemplatePersistsDefaultRestorationAndRemovalTogether()
     {
         using var fixture = new Fixture(); await using var model = fixture.Model();
@@ -261,7 +275,7 @@ public sealed class EmbeddedModelPromptTests
         model.ProviderIndex = (int)TranslationProvider.Local; model.DefaultPipeline = model.SelectedPipeline;
         model.SelectedEmbeddedModel = EmbeddedModelCatalog.Presets[1]; model.DefaultPipeline = model.SelectedPipeline;
         fixture.Dialogs.Confirm = false; await model.DeletePromptCommand.ExecuteAsync(null);
-        Assert.Contains("新媒体的默认管线", fixture.Dialogs.ConfirmationMessage); Assert.Single(model.Settings.PipelineLibrary);
+        Assert.Contains("新项目的默认管线", fixture.Dialogs.ConfirmationMessage); Assert.Single(model.Settings.PipelineLibrary);
         fixture.Dialogs.Confirm = true; await model.DeletePromptCommand.ExecuteAsync(null);
         Assert.Empty(model.Error); var loaded = (await fixture.Store.LoadAsync())!;
         Assert.Empty(loaded.PipelineLibrary); Assert.Equal(SubtitlePipelinePresets.Direct.Id, loaded.DefaultPipelineId);

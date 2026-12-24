@@ -1,3 +1,4 @@
+using Cuelify.Desktop.Services;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text.Json;
@@ -11,7 +12,8 @@ namespace Cuelify.Desktop.ViewModels;
 public sealed record RequestHistoryRow(GenerationAuditRecord Record)
 {
     public string Scope => Record.FirstWord is { } first ? $"识别词 {first + 1}–{Record.LastWord + 1}" : string.Join("、", Record.CueIds);
-    public string Summary => $"{Record.StartedAt.ToLocalTime():MM-dd HH:mm:ss} · {Record.Kind} · {Record.State}";
+    public string Started => Record.StartedAt.ToLocalTime().ToString("MM-dd HH:mm:ss");
+    public string Summary => Record.Kind == Record.State ? Record.State : $"{Record.Kind} · {Record.State}";
     public string Detail => $"{Scope} · {Record.ModelName}";
     public string Timing => Record.FinishedAt is { } end ? $"{(end - Record.StartedAt).TotalSeconds:0.00} 秒" : "未完成";
 }
@@ -54,8 +56,7 @@ public partial class GenerationAuditViewModel(string root, Func<string, Task> co
         try
         {
             using var json = JsonDocument.Parse(text);
-            return JsonSerializer.Serialize(json.RootElement, new JsonSerializerOptions
-                { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+            return JsonSerializer.Serialize(json.RootElement, DesktopJson.Preview.JsonElement);
         }
         catch (JsonException) { return text; }
     }
@@ -103,7 +104,7 @@ public partial class GenerationAuditViewModel(string root, Func<string, Task> co
             if (OnlySelection && HasSelection && !_selection.Any(cue => record.CueIds.Contains(cue.Id) ||
                 cue.SourceRange is { } range && record.FirstWord is { } first && record.LastWord is { } last && range.First <= last && range.Last >= first)) continue;
             var row = new RequestHistoryRow(record);
-            if (Search.Length > 0 && !(row.Summary + row.Detail + record.Unit).Contains(Search, StringComparison.OrdinalIgnoreCase)) continue;
+            if (Search.Length > 0 && !(row.Started + row.Summary + row.Detail + record.Unit).Contains(Search, StringComparison.OrdinalIgnoreCase)) continue;
             Rows.Add(row);
         }
         Selected = Rows.FirstOrDefault(row => row.Record.Id == id) ?? Rows.FirstOrDefault();
@@ -123,8 +124,8 @@ public partial class GenerationAuditViewModel(string root, Func<string, Task> co
             ResponseText = record.Response.Length > 0 ? record.Response : "没有原始正常返回；服务错误仅保存安全分类与状态。";
             ContentText = record.Content;
             CandidateText = record.Candidate.Length > 0 ? record.Candidate : "此记录没有程序处理结果。";
-            ValidationText = JsonSerializer.Serialize(new { record.State, record.Detail, record.AcceptedIds, record.ParentId,
-                record.CacheSource, record.FinishReason, record.GeneratedTokens, record.StartedAt, record.FinishedAt }, new JsonSerializerOptions { WriteIndented = true })
+            ValidationText = JsonSerializer.Serialize(new ValidationPreview(record.State, record.Detail, record.AcceptedIds, record.ParentId,
+                record.CacheSource, record.FinishReason, record.GeneratedTokens, record.StartedAt, record.FinishedAt), DesktopJson.Files.ValidationPreview)
                 + (record.Preparation.Length == 0 ? "" : "\n\n实际提示词准备：\n" + record.Preparation);
             foreach (var reference in record.Origins) Origins.Add(reference);
             Origin = Origins.FirstOrDefault();
@@ -144,6 +145,7 @@ public partial class GenerationAuditViewModel(string root, Func<string, Task> co
     {
         if (_loaded is null) return;
         var reference = Origin ?? new GenerationAuditReference(_directory, _loaded.ParentId);
+        if (reference.Directory == ".") reference = reference with { Directory = _directory };
         try
         {
             if (!InsideRoot(reference.Directory) || !File.Exists(Path.Combine(GenerationAuditTrail.EntryDirectory(reference.Directory, reference.Id), "record.json")))
